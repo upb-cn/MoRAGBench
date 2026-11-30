@@ -480,12 +480,12 @@ class ANNBenchmark(private val context: Context) {
             val trainStart = System.nanoTime()
             faissIndex.trainIvfFromBuffer(numTrainingVectors)
             trainTimeNs = System.nanoTime() - trainStart
+            notePeak(faissMetrics)
         } finally {
             faissIndex.freeTrainBuffer()
         }
 
         faissMetrics.trainingTimeNs = trainTimeNs
-        notePeak(faissMetrics)
     }
 
     private fun buildFaissIndex(
