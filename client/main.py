@@ -113,9 +113,10 @@ def main(args):
     config_output_path = TASK_CONFIG_PATH if test_type == TestType.TASK else ANN_CONFIG_PATH
     bench_model = parse_config(args.set, raw_cfg, test_type, config_output_path)
     
-    # Save config file again
+    # Save config file again (without the Hugging Face token: it is only needed
+    # on this machine for downloads and must not end up on the phone or in results)
     with open(config_output_path, "w") as f:
-        json.dump(bench_model.model_dump(mode="json"), f, indent=2)
+        json.dump(bench_model.model_dump(mode="json", exclude={"hf_token"}), f, indent=2)
     
     print("\n==== Start Server ====\n")
     # Stop any existing service first
@@ -268,7 +269,7 @@ def main(args):
         
     # Write the config file used
     with open(f"{args.output_path}/config.json", "w") as f:
-        json.dump(bench_model.model_dump(mode="json"), f, indent=2)
+        json.dump(bench_model.model_dump(mode="json", exclude={"hf_token"}), f, indent=2)
         
     print(f"\nResults are Saved in: {args.output_path}\n")
     

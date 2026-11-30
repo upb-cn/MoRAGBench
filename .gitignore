@@ -122,3 +122,7 @@ runs/
 # Local smoke test outputs
 benchmark/smoke_test/results/
 benchmark/smoke_test/smoke_test.log
+
+# Web UI: configs saved and runs started from the UI (local only)
+benchmark/ui_configs/
+benchmark/ui_results/
