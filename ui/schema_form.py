@@ -46,12 +46,16 @@ SUGGESTED: dict[str, Any] = {
 ONLY_IN_KIND: dict[str, dict[str, set[str]]] = {
     "task": {"faiss": {"num_threads", "cpu_pin"}},  # hidden for task benchmarks
 }
-HIDDEN: dict[str, set[str]] = {}  # set by the app for the current benchmark kind
 
 
-def set_kind(kind: str):
-    HIDDEN.clear()
-    HIDDEN.update(ONLY_IN_KIND.get(kind, {}))
+class FormContext:
+    """Per-render state passed down the recursion (never module-level, so
+    two browser tabs with different benchmark types can't interfere)."""
+
+    def __init__(self, kind: str):
+        self.kind = kind
+        self.hidden: dict[str, set[str]] = ONLY_IN_KIND.get(kind, {})
+        self.errors: list[str] = []  # field-level errors, e.g. invalid generate_until
 
 
 # Fields that read better as a multi-line box.
@@ -127,15 +131,25 @@ def _is_long_text(name: str, field) -> bool:
     return isinstance(d, str) and ("\n" in d or len(d) > 70)
 
 
-def _bounds(metadata) -> tuple[float | None, float | None]:
+FLOAT_EPS = 1e-6
+
+
+def _bounds(metadata, tp) -> tuple[float | None, float | None]:
+    """Inclusive (min, max) for a number widget.
+
+    Strict bounds (gt / lt) are turned into inclusive ones using the type of
+    the *field*: PositiveFloat is Gt(0) with an int 0, but the field is a
+    float, so its minimum is a tiny epsilon and not 1.
+    """
+    step = 1 if tp is int else FLOAT_EPS
     lo = hi = None
     for m in metadata:
         if isinstance(m, at.Gt):
-            lo = m.gt + (1 if isinstance(m.gt, int) else 1e-6)
+            lo = m.gt + step
         elif isinstance(m, at.Ge):
             lo = m.ge
         elif isinstance(m, at.Lt):
-            hi = m.lt
+            hi = m.lt - step
         elif isinstance(m, at.Le):
             hi = m.le
     return lo, hi
@@ -178,20 +192,36 @@ def _key(prefix: str, name: str) -> str:
     return f"cfg::{prefix}.{name}" if prefix else f"cfg::{name}"
 
 
+# Streamlit forgets the state of widgets that are not drawn in a run, so
+# switching to Run or Results and back would lose every edit. All form values
+# are therefore also kept in this plain dict, which Streamlit never clears.
+STORE = "cfg_store"
+
+
 def _init(key: str, value: Any):
     if key not in st.session_state:
-        st.session_state[key] = value
+        st.session_state[key] = st.session_state.get(STORE, {}).get(key, value)
+
+
+def remember_form_state():
+    """Copy the current widget values into the store. Call after rendering."""
+    store = st.session_state.setdefault(STORE, {})
+    for k in list(st.session_state):
+        if str(k).startswith("cfg::"):
+            store[k] = st.session_state[k]
 
 
 def reset_form_state():
     for k in [k for k in st.session_state if str(k).startswith("cfg::")]:
         del st.session_state[k]
+    st.session_state[STORE] = {}
 
 
 # ── rendering ───────────────────────────────────────────────────────────────
 
 
-def render_model(model_cls: type[BaseModel], initial: dict | None, prefix: str = "", section: str = "") -> dict:
+def render_model(model_cls: type[BaseModel], initial: dict | None, ctx: FormContext,
+                 prefix: str = "", section: str = "") -> dict:
     """Render widgets for every field of ``model_cls``; return the config dict.
 
     Only fields that are required, or differ from their default, are emitted.
@@ -216,7 +246,7 @@ def render_model(model_cls: type[BaseModel], initial: dict | None, prefix: str =
     cols = st.columns(3)
     col_i = 0
     for name, field in simple:
-        if name in HIDDEN.get(section, ()):
+        if name in ctx.hidden.get(section, ()):
             continue  # not accepted for this benchmark type
         cond = SECTION_CONDITIONAL_FIELDS.get((section, name)) or CONDITIONAL_FIELDS.get(name)
         if cond and cond[0] in values and values[cond[0]] != cond[1]:
@@ -227,7 +257,7 @@ def render_model(model_cls: type[BaseModel], initial: dict | None, prefix: str =
         if not wide:
             col_i += 1
         with container:
-            value, emit = _render_field(name, field, initial, prefix)
+            value, emit = _render_field(name, field, initial, prefix, ctx)
         values[name] = value
         if emit:
             out[name] = value
@@ -235,7 +265,7 @@ def render_model(model_cls: type[BaseModel], initial: dict | None, prefix: str =
     if long_text:
         with st.expander(f"Prompt texts ({len(long_text)})"):
             for name, field in long_text:
-                value, emit = _render_field(name, field, initial, prefix)
+                value, emit = _render_field(name, field, initial, prefix, ctx)
                 values[name] = value
                 if emit:
                     out[name] = value
@@ -249,7 +279,7 @@ def render_model(model_cls: type[BaseModel], initial: dict | None, prefix: str =
             # Different config class -> its widgets use a class-specific key
             if cls.model_fields:
                 st.markdown(f"**{name}** · {cls.__name__}")
-                out[name] = render_model(cls, sub_initial, f"{sub_prefix}[{cls.__name__}]", section=name)
+                out[name] = render_model(cls, sub_initial, ctx, f"{sub_prefix}[{cls.__name__}]", section=name)
             else:
                 st.caption(f"{cls.__name__}: no parameters.")
                 out[name] = {}
@@ -258,11 +288,11 @@ def render_model(model_cls: type[BaseModel], initial: dict | None, prefix: str =
             # Always emit nested sections, even when empty: an omitted section
             # goes through its default_factory, which the @dataclass decorators
             # in client/classes break (e.g. Embedding.chunker -> Chunker()).
-            out[name] = render_model(field.annotation, sub_initial, sub_prefix, section=name)
+            out[name] = render_model(field.annotation, sub_initial, ctx, sub_prefix, section=name)
     return out
 
 
-def _render_field(name: str, field, initial: dict, prefix: str) -> tuple[Any, bool]:
+def _render_field(name: str, field, initial: dict, prefix: str, ctx: FormContext) -> tuple[Any, bool]:
     """Return (value, should_emit)."""
     key = _key(prefix, name)
     tp, optional = _unwrap_optional(field.annotation)
@@ -283,7 +313,7 @@ def _render_field(name: str, field, initial: dict, prefix: str) -> tuple[Any, bo
         auto = st.toggle(f"{name}: auto", key=auto_key, help=help_)
         if auto:
             return None, False
-        lo, hi = _bounds(metadata)
+        lo, hi = _bounds(metadata, tp)
         num_key = key + "::num"
         _init(num_key, tp(start) if start is not None else tp(lo if lo is not None else 1))
         v = st.number_input(name, key=num_key, min_value=lo, max_value=hi, step=1 if tp is int else 0.05)
@@ -310,21 +340,34 @@ def _render_field(name: str, field, initial: dict, prefix: str) -> tuple[Any, bo
         return v, v != default
 
     if tp in (int, float):
-        lo, hi = _bounds(metadata)
+        lo, hi = _bounds(metadata, tp)
+        step = 1 if tp is int else 0.05
+        fmt = None if tp is int else "%.2f"
+
+        # A default outside the field's own bounds means "off" (LLM.top_k = 0
+        # with PositiveInt). Show it as a toggle with the real default; any
+        # number chosen below it is a real change and is always emitted.
+        default_out_of_bounds = isinstance(default, (int, float)) and not isinstance(default, bool) and (
+            (lo is not None and default < lo) or (hi is not None and default > hi))
+        if default_out_of_bounds:
+            off_key = key + "::default"
+            _init(off_key, start == default)
+            if st.toggle(f"{name}: default ({default})", key=off_key, help=help_):
+                return default, False
+            num_key = key + "::num"
+            first = start if start != default else (lo if lo is not None else hi)
+            _init(num_key, tp(first))
+            v = st.number_input(name, key=num_key, min_value=tp(lo) if lo is not None else None,
+                                max_value=tp(hi) if hi is not None else None, step=step, format=fmt)
+            return v, True
+
         val = start if start is not None else (lo if lo is not None else 0)
-        # Some class defaults violate their own bounds (LLM.top_k = 0 but PositiveInt);
-        # clamp the widget, but don't emit the clamped value unless the user changes it.
-        clamped = lo is not None and val < lo
-        if clamped:
-            val = lo
         _init(key, tp(val))
         v = st.number_input(
             label, key=key, min_value=tp(lo) if lo is not None else None,
             max_value=tp(hi) if hi is not None else None,
-            step=1 if tp is int else 0.05, help=help_,
+            step=step, format=fmt, help=help_,
         )
-        if clamped and v == val and name not in initial:
-            return v, False
         return v, required or v != default or name in initial
 
     if _is_str_list(tp):
@@ -337,7 +380,9 @@ def _render_field(name: str, field, initial: dict, prefix: str) -> tuple[Any, bo
             if not (isinstance(parsed, list) and all(isinstance(s, str) for s in parsed)):
                 raise ValueError
         except ValueError:
-            st.error(f"{name} must be a JSON list of strings")
+            msg = f"{name} must be a JSON list of strings, e.g. [\"\\n\"]"
+            st.error(msg)
+            ctx.errors.append(msg)  # blocks Save / Run until fixed
             return None, False
         return parsed, parsed != default
 

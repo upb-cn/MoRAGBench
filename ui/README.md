@@ -26,14 +26,17 @@ Running benchmarks needs the same setup as the CLI: `client/.env` (copy `client/
 
 **Run**: starts `client/main.py` for a saved config on a chosen ADB device.
 - Shows live indexing and evaluation progress from the phone's `/status` endpoint, plus the client log.
-- Supports `--resume`. A Hugging Face token entered on the Configure page is passed with `--set` and is never written to the config file.
-- Results go to `benchmark/ui_results/<config>_<timestamp>/` by default.
+- Supports `--resume`. A Hugging Face token entered on the Configure page is passed to `main.py` as the `HF_TOKEN` environment variable. It is not written to any config file, command line or log, and `main.py` leaves `hf_token` out of the configs it writes.
+- Results go to `benchmark/ui_results/<config>_<timestamp>/` by default. Because `main.py` deletes every file in the output folder when a run finishes, only a new or empty folder is accepted, or, with Resume, the folder of an earlier run.
+- **Stop** ends `main.py`, the adb processes it started, and the benchmark app on the phone.
+- `benchmark/ui_configs/` and `benchmark/ui_results/` are git-ignored.
 - The job keeps running if the browser tab is refreshed.
 
 **Results**: reads every folder under `benchmark/` (and `client/benchmark_results/`) that contains `metrics.json` and `config.json`. More folders can be added in the sidebar.
 - *Runs*: one row per run with its configuration and metrics, filterable by any setting, downloadable as CSV.
 - *Compare*: accuracy vs. TTFT and decoding speed vs. memory for task runs; recall vs. QPS with each index type's Pareto front for ANN runs; a custom chart builder; selected runs side by side.
 - *Run detail*: key metrics, average latency per stage, TTFT distribution, index construction breakdown, memory/power/temperature, and every question with its response and retrieved context.
+- Resumed runs: all attempts are combined (times summed, peaks as maximum, means weighted by duration), and the *Resumes* column shows how often a run was resumed.
 
 ## Files
 

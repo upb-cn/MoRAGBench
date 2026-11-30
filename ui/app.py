@@ -96,15 +96,18 @@ def configure_page():
     st.caption("Every option below is read from the Pydantic classes in `client/classes/`, "
                "and validated exactly like `main.py` does.")
 
-    kind = st.segmented_control("Benchmark type", list(KINDS), format_func=KIND_LABEL.get,
-                                default=st.session_state.get("cfg_kind", "task"), key="cfg_kind_widget")
-    kind = kind or "task"
+    # segmented_control returns None when the selected option is clicked again;
+    # keep the previous type instead of switching (and clearing the form).
+    if st.session_state.get("cfg_kind_widget") is None:
+        st.session_state["cfg_kind_widget"] = st.session_state.get("cfg_kind", "task")
+    kind = st.segmented_control("Benchmark type", list(KINDS), format_func=KIND_LABEL.get, key="cfg_kind_widget")
+    kind = kind or st.session_state.get("cfg_kind", "task")
     if st.session_state.get("cfg_kind") != kind:
         st.session_state.cfg_kind = kind
         st.session_state.cfg_initial = {}
         sf.reset_form_state()
     model_cls = KINDS[kind]
-    sf.set_kind(kind)
+    ctx = sf.FormContext(kind)
     initial = st.session_state.get("cfg_initial", {})
 
     with st.expander("Start from an existing config", expanded=False):
@@ -122,6 +125,7 @@ def configure_page():
                 data.pop("hf_token", None)
                 st.session_state.cfg_initial = data
                 st.session_state.cfg_name = (Path(upload.name).stem if upload else pick.stem)
+                st.session_state.pop("cfg_name_input", None)
                 sf.reset_form_state()
                 st.rerun()
         if b2.button("Reset to defaults"):
@@ -140,7 +144,7 @@ def configure_page():
                 sub_init = initial
                 for p in path:
                     sub_init = sub_init.get(p, {}) if isinstance(sub_init, dict) else {}
-                values = sf.render_model(cls, sub_init, prefix=".".join(path), section=path[-1])
+                values = sf.render_model(cls, sub_init, ctx, prefix=".".join(path), section=path[-1])
                 target = cfg
                 for p in path[:-1]:
                     target = target.setdefault(p, {})
@@ -149,12 +153,14 @@ def configure_page():
             with tabs[-1]:
                 lo_fields = {n: model_cls.model_fields[n] for n in leftovers}
                 for n, f in lo_fields.items():
-                    v, emit = sf._render_field(n, f, initial, "")
+                    v, emit = sf._render_field(n, f, initial, "", ctx)
                     if emit:
                         cfg[n] = v
+        sf.remember_form_state()
 
     with side_col:
         model, errors = sf.validate(model_cls, cfg)
+        errors = ctx.errors + errors
         if errors:
             st.error("**Invalid configuration**\n\n" + "\n".join(f"- {e}" for e in errors))
         else:
@@ -163,7 +169,10 @@ def configure_page():
         public = {k: v for k, v in cfg.items() if k != "hf_token"}
         st.code(json.dumps(public, indent=2), language="json", height=420)
 
-        name = st.text_input("File name", value=st.session_state.get("cfg_name", f"{kind}_config"))
+        if "cfg_name_input" not in st.session_state:
+            st.session_state["cfg_name_input"] = st.session_state.get("cfg_name", f"{kind}_config")
+        name = st.text_input("File name", key="cfg_name_input")
+        st.session_state.cfg_name = name
         c1, c2, c3 = st.columns(3)
         save_path = UI_CONFIG_DIR / f"{name}.json"
         if c1.button("Save", disabled=bool(errors), width="stretch",
@@ -186,6 +195,33 @@ def configure_page():
 # ════════════════════════════════════════════════════════════════════════════
 # Run
 # ════════════════════════════════════════════════════════════════════════════
+
+# Files that show a folder is a benchmark run folder (written by main.py / the phone).
+RUN_FOLDER_MARKERS = ("generation_metrics.jsonl", "overall.json", "metrics.json",
+                      "faiss_metrics.json", "hardware_metrics.json")
+
+
+def check_output_folder(text: str, resume: bool) -> tuple[Path | None, str | None]:
+    """Return (resolved path, error). main.py deletes every file in the output
+    folder when a run finishes (unless resuming), so only a new or empty folder
+    is accepted, or, with Resume, the folder of an earlier run."""
+    text = (text or "").strip()
+    if not text:
+        return None, "Enter an output folder."
+    p = Path(text)
+    p = (p if p.is_absolute() else REPO / p).resolve()
+    if p.exists() and not p.is_dir():
+        return None, f"`{rel(p)}` is a file, not a folder."
+    if not p.exists() or not any(p.iterdir()):
+        return p, None  # new or empty folder: always safe
+    if resume and any((p / m).exists() for m in RUN_FOLDER_MARKERS):
+        return p, None  # earlier run folder: main.py keeps its files when resuming
+    if resume:
+        return None, (f"`{rel(p)}` is not a benchmark run folder. To resume, choose the folder of the "
+                      "interrupted run, or a new folder.")
+    return None, (f"`{rel(p)}` already contains files, and `main.py` deletes every file in the output "
+                  "folder when the run finishes. Choose a new or empty folder "
+                  "(or tick Resume to continue a run in its own folder).")
 
 
 def run_page():
@@ -214,19 +250,34 @@ def run_page():
             if dev_err:
                 c2.caption(f"⚠ {dev_err}")
 
-        default_out = UI_RESULTS_DIR / (f"{config.stem}_{datetime.now():%Y%m%d-%H%M}" if config else "run")
-        out = st.text_input("Output folder", value=rel(default_out), disabled=busy)
-        resume = st.checkbox("Resume an interrupted run (--resume)", disabled=busy)
+        # The default folder name contains the current minute. Fill it in only when
+        # the chosen config changes, so text typed into the box is never replaced.
+        if st.session_state.get("run_out_for") != str(config):
+            base = UI_RESULTS_DIR / (f"{config.stem}_{datetime.now():%Y%m%d-%H%M}" if config else "run")
+            candidate, n = base, 2
+            while candidate.is_dir() and any(candidate.iterdir()):  # same minute as an earlier run
+                candidate, n = base.with_name(f"{base.name}_{n}"), n + 1
+            st.session_state["run_out_value"] = rel(candidate)
+            st.session_state["run_out_for"] = str(config)
+            st.session_state.pop("run_out", None)
+        if "run_out" not in st.session_state:
+            st.session_state["run_out"] = st.session_state["run_out_value"]
+        out = st.text_input("Output folder", key="run_out", disabled=busy)
+        st.session_state["run_out_value"] = out
+        resume = st.checkbox("Resume an interrupted run (--resume)", key="run_resume", disabled=busy)
+        out_path, out_error = check_output_folder(out, resume)
+        if out_error and not busy:
+            st.error(out_error)
 
         b1, b2, _ = st.columns([1, 1, 4])
-        if b1.button("Start benchmark", type="primary", disabled=busy or not (config and device)):
-            out_path = (REPO / out) if not Path(out).is_absolute() else Path(out)
-            token = st.session_state.get("run_token")
-            overrides = [f"hf_token={token}"] if token and str(config) == preset else []
-            runner.start(config.resolve(), out_path.resolve(), device, resume=resume, overrides=overrides)
+        if b1.button("Start benchmark", type="primary",
+                     disabled=busy or not (config and device) or out_error is not None):
+            token = st.session_state.get("run_token") if str(config) == preset else None
+            runner.start(config.resolve(), out_path, device, resume=resume, hf_token=token)
+            st.session_state.pop("stop_messages", None)
             st.rerun()
         if b2.button("Stop", disabled=not busy):
-            runner.stop()
+            st.session_state["stop_messages"] = runner.stop()
             st.rerun()
 
     if job:
@@ -242,9 +293,19 @@ def live_panel():
     if job is None:
         return
 
+    # Start / Stop are drawn outside this fragment, so when the run ends the
+    # whole page must be redrawn once to re-enable Start and disable Stop.
+    if job.running:
+        st.session_state["job_was_running"] = True
+    elif st.session_state.pop("job_was_running", False):
+        st.session_state["run_out_for"] = None  # next run gets a fresh default folder
+        st.rerun(scope="app")
+
     elapsed = (job.finished or time.time()) - job.started
     if job.running:
         state = "Running"
+    elif job.stopped:
+        state = "Stopped"
     elif job.returncode == 0:
         state = "Finished"
     else:
@@ -254,6 +315,8 @@ def live_panel():
     c1.metric("Client", state)
     c2.metric("Elapsed", f"{int(elapsed // 60)}m {int(elapsed % 60)}s")
     c3.metric("Config", job.config_path.stem)
+    for msg in st.session_state.get("stop_messages") or []:
+        st.caption(msg)
 
     if job.running:
         st_ = runner.status()
@@ -299,7 +362,7 @@ LABELS = {
     "query_embed_ms": "Query embedding (ms)", "retrieve_ms": "Retrieval (ms)", "index_build_s": "Index build (s)",
     "total_min": "Total time (min)", "mem_peak_mb": "Peak memory (MB)", "mem_mean_mb": "Mean memory (MB)",
     "mem_before_mb": "Memory before (MB)", "power_mean_mw": "Mean power (mW)", "temp_peak_c": "Peak temp (°C)",
-    "recall": "Recall@k", "standard_recall": "Standard recall@k", "tie_aware_recall": "Tie-aware recall@k", "precision": "Precision@k", "qps": "Queries / s", "latency_mean_ms": "Latency mean (ms)",
+    "recall": "Recall@k (lenient)", "resumes": "Resumes", "standard_recall": "Standard recall@k", "tie_aware_recall": "Tie-aware recall@k", "precision": "Precision@k", "qps": "Queries / s", "latency_mean_ms": "Latency mean (ms)",
     "latency_p95_ms": "Latency p95 (ms)", "build_ms": "Index build (ms)", "train_ms": "Training (ms)",
 }
 LOWER_IS_BETTER = {"ttft_avg_ms", "ttft_p95_ms", "tpot_avg_ms", "query_embed_ms", "retrieve_ms", "index_build_s",
@@ -337,10 +400,16 @@ def results_page():
     default_kind = "task"
     if focus and not ann_df.empty and focus in set(ann_df.path):
         default_kind = "ann"
+    if focus and focus != st.session_state.get("res_focus_applied"):
+        st.session_state["res_kind"] = default_kind  # opened from the Run page
+        st.session_state["res_focus_applied"] = focus
+    if st.session_state.get("res_kind") is None:  # clicked the selected option again
+        st.session_state["res_kind"] = st.session_state.get("res_kind_last", default_kind)
     kind = st.segmented_control(
-        "Benchmark type", ["task", "ann"], default=default_kind, key="res_kind",
+        "Benchmark type", ["task", "ann"], key="res_kind",
         format_func=lambda k: f"Task runs ({len(task_df)})" if k == "task" else f"ANN runs ({len(ann_df)})",
-    ) or "task"
+    ) or st.session_state.get("res_kind_last", "task")
+    st.session_state["res_kind_last"] = kind
     df = task_df if kind == "task" else ann_df
     if df.empty:
         st.info("No runs of this type.")
@@ -390,7 +459,8 @@ def compare_tab(view: pd.DataFrame, kind: str, metrics: list[str], cfg_cols: lis
     selected = st.session_state.get(f"selected_{kind}", [])
     if len(selected) >= 2:
         st.subheader("Selected runs side by side")
-        sub = view[view.path.isin(selected)].set_index("run")
+        sub = view[view.path.isin(selected)].copy()
+        sub.index = unique_labels(sub)  # suite / run, numbered if still identical
         differing = [c for c in cfg_cols if sub[c].astype(str).nunique() > 1]
         table = sub[differing + metrics].T
         table.index = [LABELS.get(i, i) for i in table.index]
@@ -411,9 +481,20 @@ def compare_tab(view: pd.DataFrame, kind: str, metrics: list[str], cfg_cols: lis
         ds_opts = sorted(view.dataset.dropna().unique())
         ds = st.selectbox("Dataset", ds_opts, key="ann_ds")
         sub = view[view.dataset == ds]
-        st.altair_chart(ann_tradeoff(sub, ds), width="stretch")
-        st.caption("The classic ANN-Benchmarks plot: upper-right is better. "
-                   "The line connects each index type's Pareto-optimal configurations.")
+        available = [c for c in RECALL_CHOICES if c in sub and sub[c].notna().any()]
+        rc = st.selectbox("Recall definition", available, format_func=LABELS.get, key=f"ann_recall_{ds}",
+                          help="Tie-aware and standard recall are the ANN-Benchmarks definitions; "
+                               "they are only in runs made with the current client.")
+        plotted = sub.dropna(subset=[rc, "qps"])
+        st.altair_chart(ann_tradeoff(plotted, ds, rc), width="stretch")
+        if rc == "recall":
+            st.warning("These runs only have the repository's lenient recall@k (a hit if the single nearest "
+                       "neighbour is anywhere in the top k). It saturates near 1.0, so this is not the "
+                       "ANN-Benchmarks plot. Runs made with the current client also record standard and "
+                       "tie-aware recall.")
+        else:
+            st.caption("ANN-Benchmarks style: upper-right is better. The line connects each index type's "
+                       f"Pareto-optimal configurations. {len(sub) - len(plotted)} runs without this recall are not shown.")
 
     st.subheader("Custom chart")
     c1, c2, c3, c4 = st.columns(4)
@@ -424,6 +505,14 @@ def compare_tab(view: pd.DataFrame, kind: str, metrics: list[str], cfg_cols: lis
     color = None if color == "(none)" else color
     logy = c4.toggle("Log Y", key=f"cl_{kind}")
     st.altair_chart(custom_chart(view, x, y, color, logy, x in cfg_cols), width="stretch")
+
+
+def unique_labels(df: pd.DataFrame) -> list[str]:
+    labels, seen = [], {}
+    for lab in (df.suite + " / " + df.run).tolist():
+        seen[lab] = seen.get(lab, 0) + 1
+        labels.append(lab if seen[lab] == 1 else f"{lab} ({seen[lab]})")
+    return labels
 
 
 def scatter(df, x, y, color, title):
@@ -447,16 +536,19 @@ def pareto(df: pd.DataFrame, x: str, y: str) -> pd.DataFrame:
     return d.loc[keep].sort_values(x)
 
 
-def ann_tradeoff(sub: pd.DataFrame, ds: str):
-    tip = ["run", "index_params", alt.Tooltip("recall", format=".4f"), alt.Tooltip("qps", format=",.0f")]
+RECALL_CHOICES = ["tie_aware_recall", "standard_recall", "recall"]  # best first
+
+
+def ann_tradeoff(sub: pd.DataFrame, ds: str, rc: str):
+    tip = ["run", "index_params", alt.Tooltip(rc, format=".4f"), alt.Tooltip("qps", format=",.0f")]
     base = alt.Chart(sub, title=f"{ds}: recall vs. throughput").encode(
-        x=alt.X("recall", title="Recall@k", scale=alt.Scale(zero=False)),
+        x=alt.X(rc, title=LABELS.get(rc, rc), scale=alt.Scale(zero=False)),
         y=alt.Y("qps", title="Queries / s (log)", scale=alt.Scale(type="log")),
         color=alt.Color("index:N", title="index"))
     pts = base.mark_circle(size=60, opacity=0.5).encode(tooltip=tip)
-    front = pd.concat([pareto(g, "recall", "qps") for _, g in sub.groupby("index")]) if not sub.empty else sub
+    front = pd.concat([pareto(g, rc, "qps") for _, g in sub.groupby("index")]) if not sub.empty else sub
     line = alt.Chart(front).mark_line(point=True, strokeWidth=2).encode(
-        x="recall", y=alt.Y("qps", scale=alt.Scale(type="log")), color="index:N", tooltip=tip)
+        x=rc, y=alt.Y("qps", scale=alt.Scale(type="log")), color="index:N", tooltip=tip)
     return (pts + line).interactive().properties(height=420)
 
 
@@ -512,7 +604,8 @@ def detail_tab(view: pd.DataFrame, kind: str):
             q = st.text_input("Search questions or responses", key="q_search")
             g = gens
             if q:
-                g = g[g.question.str.contains(q, case=False, na=False) | g.response.str.contains(q, case=False, na=False)]
+                g = g[g.question.str.contains(q, case=False, na=False, regex=False)
+                      | g.response.str.contains(q, case=False, na=False, regex=False)]
             st.dataframe(g[["index", "question", "response", "ttft_ms", "tok_s", "input_tokens",
                             "generated_tokens", "error"]], hide_index=True, width="stretch", height=320)
             with st.expander("Show retrieved context for one question"):
@@ -522,33 +615,55 @@ def detail_tab(view: pd.DataFrame, kind: str):
                     st.text(r.iloc[0].context or "(none)")
     else:
         k = st.columns(5)
-        for col, m in zip(k, ["recall", "precision", "qps", "latency_mean_ms", "mem_peak_mb"]):
+        best_recall = next((c for c in RECALL_CHOICES if c in row and pd.notna(row[c])), "recall")
+        for col, m in zip(k, [best_recall, "precision", "qps", "latency_mean_ms", "mem_peak_mb"]):
             col.metric(LABELS[m], fmt(row[m]))
 
     run_dir = Path(path)
     m = json.loads((run_dir / "metrics.json").read_text(encoding="utf-8"))
-    fm = (m.get("task") or m.get("dataset") or {}).get("faiss_metrics") or {}
-    stages = {n: (fm.get(f"{n}TimeNs") or {}).get("totalNs") for n in ("chunking", "embedding", "add", "read")}
-    stages["training"] = fm.get("trainingTimeNs")
+    if kind == "task":
+        comb = rd.combined_task_metrics(m)  # all attempts of a resumed run
+        faiss_parts, build_ms = comb["faiss_parts"], comb["build_ms"] or 0
+        if comb["resumes"]:
+            st.info(f"This run was resumed {comb['resumes']} time(s); times are summed and peaks/means "
+                    "cover all attempts.")
+    else:
+        comb = None
+        fm0 = (m.get("dataset") or {}).get("faiss_metrics") or {}
+        faiss_parts, build_ms = [fm0], fm0.get("buildTimeMs", 0) or 0
+
+    def total(name):
+        vals = [((p.get(f"{name}TimeNs") or {}).get("totalNs")) for p in faiss_parts]
+        vals = [v for v in vals if v]
+        return sum(vals) if vals else None
+
+    stages = {n: total(n) for n in ("chunking", "embedding", "add", "read")}
+    train = [p.get("trainingTimeNs") for p in faiss_parts if p.get("trainingTimeNs")]
+    stages["training"] = sum(train) if train else None
     st_df = pd.DataFrame([{"stage": k_, "s": v * 1e-9} for k_, v in stages.items() if v])
     c1, c2 = st.columns(2)
     with c1:
         if not st_df.empty:
-            st.altair_chart(alt.Chart(st_df, title=f"Index construction ({fm.get('buildTimeMs', 0) / 1000:.1f} s build)")
+            st.altair_chart(alt.Chart(st_df, title=f"Index construction ({build_ms / 1000:.1f} s build)")
                             .mark_bar().encode(x=alt.X("s:Q", title="seconds"), y=alt.Y("stage:N", sort="-x", title=None),
                                                tooltip=["stage", alt.Tooltip("s", format=".2f")]).properties(height=200),
                             width="stretch")
     with c2:
-        hw = m.get("hardware") or {}
-        mem, pw = hw.get("memory") or {}, hw.get("power") or {}
+        if comb is None:  # ANN runs have no resumes
+            hw = m.get("hardware") or {}
+            mem, pw = hw.get("memory") or {}, hw.get("power") or {}
+            comb = {"mem_before_mb": mem.get("beforeMB"), "mem_mean_mb": mem.get("meanMB"),
+                    "mem_peak_mb": mem.get("peakMB"),
+                    "power_mean_mw": (pw.get("powerMw") or {}).get("mean"),
+                    "power_peak_mw": (pw.get("powerMw") or {}).get("peak"),
+                    "temp_mean_c": (pw.get("temperatureC") or {}).get("mean"),
+                    "temp_peak_c": (pw.get("temperatureC") or {}).get("peak")}
         st.markdown("**Hardware**")
         st.markdown(
-            f"Memory: {mem.get('beforeMB', '–')} MB before · {mem.get('meanMB', '–')} MB mean · "
-            f"**{mem.get('peakMB', '–')} MB peak**  \n"
-            f"Power: {fmt((pw.get('powerMw') or {}).get('mean'))} mW mean · "
-            f"{fmt((pw.get('powerMw') or {}).get('peak'))} mW peak  \n"
-            f"Temperature: {fmt((pw.get('temperatureC') or {}).get('mean'))} °C mean · "
-            f"{fmt((pw.get('temperatureC') or {}).get('peak'))} °C peak"
+            f"Memory: {fmt(comb['mem_before_mb'])} MB before · {fmt(comb['mem_mean_mb'])} MB mean · "
+            f"**{fmt(comb['mem_peak_mb'])} MB peak**  \n"
+            f"Power: {fmt(comb['power_mean_mw'])} mW mean · {fmt(comb['power_peak_mw'])} mW peak  \n"
+            f"Temperature: {fmt(comb['temp_mean_c'])} °C mean · {fmt(comb['temp_peak_c'])} °C peak"
         )
     c1, c2 = st.columns(2)
     with c1.expander("config.json"):

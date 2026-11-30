@@ -39,13 +39,67 @@ def _faiss_params(faiss: dict) -> str:
     return ", ".join(f"{k}={v}" for k, v in cfg.items()) or "-"
 
 
+# ── resumed runs ────────────────────────────────────────────────────────────
+# Since upstream #23, a resumed run keeps the first attempt in overall /
+# hardware / faiss_metrics and every resume in *_resumes lists. These helpers
+# merge all attempts: times are summed, peaks take the maximum, means are
+# weighted by each attempt's duration.
+
+
+def _parts(base, resumes) -> list[dict]:
+    return [p for p in [base or {}] + list(resumes or []) if isinstance(p, dict)]
+
+
+def _weighted_mean(values: list, weights: list):
+    pairs = [(v, w) for v, w in zip(values, weights) if v is not None]
+    if not pairs:
+        return None
+    total_w = sum(w or 0 for _, w in pairs)
+    if total_w <= 0:
+        return sum(v for v, _ in pairs) / len(pairs)
+    return sum(v * (w or 0) for v, w in pairs) / total_w
+
+
+def _max(values: list):
+    vals = [v for v in values if v is not None]
+    return max(vals) if vals else None
+
+
+def _sum(values: list):
+    vals = [v for v in values if v is not None]
+    return sum(vals) if vals else None
+
+
+def combined_task_metrics(m: dict) -> dict:
+    """Overall time, hardware and FAISS build numbers over all attempts of a run."""
+    overall = _parts(m.get("overall"), m.get("overall_resumes"))
+    hardware = _parts(m.get("hardware"), m.get("hardware_resumes"))
+    task = m.get("task") or {}
+    faiss = _parts(task.get("faiss_metrics"), task.get("faiss_metrics_resumes"))
+    times = [p.get("benchmarkTimeMs") for p in overall]
+    # weight hardware means by the matching attempt's duration when the lists line up
+    weights = times if len(times) == len(hardware) else [1] * len(hardware)
+    return {
+        "resumes": max(len(overall), len(hardware), len(faiss)) - 1,
+        "benchmark_ms": _sum(times),
+        "build_ms": _sum([p.get("buildTimeMs") for p in faiss]),
+        "mem_before_mb": _get(hardware[0], "memory", "beforeMB") if hardware else None,
+        "mem_peak_mb": _max([_get(p, "memory", "peakMB") for p in hardware]),
+        "mem_mean_mb": _weighted_mean([_get(p, "memory", "meanMB") for p in hardware], weights),
+        "power_mean_mw": _weighted_mean([_get(p, "power", "powerMw", "mean") for p in hardware], weights),
+        "power_peak_mw": _max([_get(p, "power", "powerMw", "peak") for p in hardware]),
+        "temp_mean_c": _weighted_mean([_get(p, "power", "temperatureC", "mean") for p in hardware], weights),
+        "temp_peak_c": _max([_get(p, "power", "temperatureC", "peak") for p in hardware]),
+        "faiss_parts": faiss,
+    }
+
+
 def flatten_task(run_dir: Path, cfg: dict, m: dict) -> dict:
     dt, rp = cfg.get("downstream_task", {}), cfg.get("rag_pipeline", {})
     emb, llm, faiss = rp.get("embedding", {}), rp.get("llm", {}), rp.get("faiss", {})
     gen = _get(m, "task", "generation_metrics", default={})
     acc = gen.get("accuracy", {}) or {}
-    fm = _get(m, "task", "faiss_metrics", default={}) or {}
-    hw = m.get("hardware", {}) or {}
+    c = combined_task_metrics(m)
     retrieve_ns = _get(gen, "retrieve_top_k_docs_ns", "avg")
     return {
         # config
@@ -80,14 +134,15 @@ def flatten_task(run_dir: Path, cfg: dict, m: dict) -> dict:
         "tpot_avg_ms": _get(gen, "tpot_ms", "avg"),
         "query_embed_ms": _get(gen, "query_embeddings_ms", "avg"),
         "retrieve_ms": retrieve_ns * NS_TO_MS if retrieve_ns is not None else None,
-        "index_build_s": (fm.get("buildTimeMs") or 0) / 1000 if fm.get("buildTimeMs") is not None else None,
-        "total_min": (_get(m, "overall", "benchmarkTimeMs") or 0) / 60000 or None,
-        # hardware
-        "mem_peak_mb": _get(hw, "memory", "peakMB"),
-        "mem_mean_mb": _get(hw, "memory", "meanMB"),
-        "mem_before_mb": _get(hw, "memory", "beforeMB"),
-        "power_mean_mw": _get(hw, "power", "powerMw", "mean"),
-        "temp_peak_c": _get(hw, "power", "temperatureC", "peak"),
+        "index_build_s": c["build_ms"] / 1000 if c["build_ms"] is not None else None,
+        "total_min": c["benchmark_ms"] / 60000 if c["benchmark_ms"] else None,
+        # hardware (all attempts combined for resumed runs)
+        "mem_peak_mb": c["mem_peak_mb"],
+        "mem_mean_mb": c["mem_mean_mb"],
+        "mem_before_mb": c["mem_before_mb"],
+        "power_mean_mw": c["power_mean_mw"],
+        "temp_peak_c": c["temp_peak_c"],
+        "resumes": c["resumes"],
     }
 
 
@@ -183,7 +238,7 @@ def load_generations(run_dir: Path) -> pd.DataFrame:
 def config_columns(df: pd.DataFrame, kind: str) -> list[str]:
     """Columns describing the configuration (used for filters / grouping)."""
     if kind == "task":
-        cols = ["suite", "dataset", "questions", "corpus", "llm", "llm_dtype", "llm_backend", "aug_method",
+        cols = ["suite", "resumes", "dataset", "questions", "corpus", "llm", "llm_dtype", "llm_backend", "aug_method",
                 "max_tokens", "embedding", "emb_dtype", "emb_backend", "chunker", "chunk_size", "index",
                 "metric", "top_k", "index_params"]
     else:
