@@ -102,13 +102,16 @@ def configure_page():
         st.session_state["cfg_kind_widget"] = st.session_state.get("cfg_kind", "task")
     kind = st.segmented_control("Benchmark type", list(KINDS), format_func=KIND_LABEL.get, key="cfg_kind_widget")
     kind = kind or st.session_state.get("cfg_kind", "task")
+    # Switching type keeps each type's draft: Task and ANN forms use different
+    # field names, so both sets of values stay in the store side by side.
     if st.session_state.get("cfg_kind") != kind:
         st.session_state.cfg_kind = kind
-        st.session_state.cfg_initial = {}
-        sf.reset_form_state()
+        st.session_state.pop("cfg_name_input", None)  # show this type's file name
     model_cls = KINDS[kind]
     ctx = sf.FormContext(kind)
-    initial = st.session_state.get("cfg_initial", {})
+    initial_by_kind = st.session_state.setdefault("cfg_initial_by_kind", {})
+    name_by_kind = st.session_state.setdefault("cfg_name_by_kind", {})
+    initial = initial_by_kind.get(kind, {})
 
     with st.expander("Start from an existing config", expanded=False):
         c1, c2 = st.columns([3, 2])
@@ -123,14 +126,16 @@ def configure_page():
                 st.error("That file is a different benchmark type.")
             else:
                 data.pop("hf_token", None)
-                st.session_state.cfg_initial = data
-                st.session_state.cfg_name = (Path(upload.name).stem if upload else pick.stem)
+                initial_by_kind[kind] = data
+                name_by_kind[kind] = Path(upload.name).stem if upload else pick.stem
                 st.session_state.pop("cfg_name_input", None)
-                sf.reset_form_state()
+                sf.reset_form_state(model_cls)
                 st.rerun()
         if b2.button("Reset to defaults"):
-            st.session_state.cfg_initial = {}
-            sf.reset_form_state()
+            initial_by_kind[kind] = {}
+            name_by_kind.pop(kind, None)
+            st.session_state.pop("cfg_name_input", None)
+            sf.reset_form_state(model_cls)
             st.rerun()
 
     form_col, side_col = st.columns([3, 2], gap="large")
@@ -170,9 +175,9 @@ def configure_page():
         st.code(json.dumps(public, indent=2), language="json", height=420)
 
         if "cfg_name_input" not in st.session_state:
-            st.session_state["cfg_name_input"] = st.session_state.get("cfg_name", f"{kind}_config")
+            st.session_state["cfg_name_input"] = name_by_kind.get(kind, f"{kind}_config")
         name = st.text_input("File name", key="cfg_name_input")
-        st.session_state.cfg_name = name
+        name_by_kind[kind] = name
         c1, c2, c3 = st.columns(3)
         save_path = UI_CONFIG_DIR / f"{name}.json"
         if c1.button("Save", disabled=bool(errors), width="stretch",
@@ -253,7 +258,7 @@ def run_page():
         # The default folder name contains the current minute. Fill it in only when
         # the chosen config changes, so text typed into the box is never replaced.
         if st.session_state.get("run_out_for") != str(config):
-            base = UI_RESULTS_DIR / (f"{config.stem}_{datetime.now():%Y%m%d-%H%M}" if config else "run")
+            base = UI_RESULTS_DIR / (f"{config.stem}_{datetime.now():%Y-%m-%d_%H-%M}" if config else "run")
             candidate, n = base, 2
             while candidate.is_dir() and any(candidate.iterdir()):  # same minute as an earlier run
                 candidate, n = base.with_name(f"{base.name}_{n}"), n + 1

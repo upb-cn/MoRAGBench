@@ -211,10 +211,26 @@ def remember_form_state():
             store[k] = st.session_state[k]
 
 
-def reset_form_state():
-    for k in [k for k in st.session_state if str(k).startswith("cfg::")]:
+def _belongs_to(key: str, model_cls: type[BaseModel] | None) -> bool:
+    """True if a widget key belongs to one of model_cls's top-level fields.
+    Task and ANN configs use different top-level fields, so their form values
+    never share keys and can be kept side by side."""
+    if not str(key).startswith("cfg::"):
+        return False
+    if model_cls is None:
+        return True
+    rest = str(key)[len("cfg::"):]
+    return any(rest == f or rest.startswith((f + ".", f + "::", f + "["))
+               for f in model_cls.model_fields)
+
+
+def reset_form_state(model_cls: type[BaseModel] | None = None):
+    """Clear the form values of one benchmark type (or all if model_cls is None)."""
+    for k in [k for k in st.session_state if _belongs_to(k, model_cls)]:
         del st.session_state[k]
-    st.session_state[STORE] = {}
+    store = st.session_state.setdefault(STORE, {})
+    for k in [k for k in store if _belongs_to(k, model_cls)]:
+        del store[k]
 
 
 # ── rendering ───────────────────────────────────────────────────────────────
