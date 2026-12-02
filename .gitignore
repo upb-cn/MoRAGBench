@@ -122,3 +122,6 @@ runs/
 # Local smoke test outputs
 benchmark/smoke_test/results/
 benchmark/smoke_test/smoke_test.log
+
+# Experimental notebooks (local only)
+client/agentic/compare_pipelines_experimental.ipynb
