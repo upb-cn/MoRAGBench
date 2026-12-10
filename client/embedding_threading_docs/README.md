@@ -2,6 +2,9 @@
 
 Related issue: https://github.com/upb-cn/MoRAGBench/issues/24
 
+Follow-up investigation: [Extended Android embedding consistency validation](embedding_consistency_coverage.md),
+covering additional MiniLM configurations and the EmbeddingGemma tokenizer failure.
+
 ## Scope
 
 Investigate whether BGE-small, BGE-base, and MiniLM embeddings differ between

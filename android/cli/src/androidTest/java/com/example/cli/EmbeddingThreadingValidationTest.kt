@@ -32,11 +32,38 @@ class EmbeddingThreadingValidationTest {
             val tokenizerFilename: String
         )
 
-        val models = listOf(
+        val defaultModels = listOf(
             TestModel("bge-small-en-v1.5", "float32", 384, "bge-small-model.onnx", "bge-small-tokenizer.json"),
             TestModel("bge-base-en-v1.5", "float32", 768, "bge-base-model.onnx", "bge-base-tokenizer.json"),
             TestModel("all-minilm-l6-v2", "int8", 384, "minilm-model.onnx", "minilm-tokenizer.json")
         )
+
+        val additionalModels = listOf(
+            TestModel("all-minilm-l6-v2", "float32", 384, "minilm-l6-float32-model.onnx", "minilm-l6-float32-tokenizer.json"),
+            TestModel("all-minilm-l12-v2", "float32", 384, "minilm-l12-float32-model.onnx", "minilm-l12-float32-tokenizer.json"),
+            TestModel("all-minilm-l12-v2", "int8", 384, "minilm-l12-int8-model.onnx", "minilm-l12-int8-tokenizer.json"),
+            TestModel("embeddinggemma", "float32", 768, "embeddinggemma-float32-model.onnx", "embeddinggemma-float32-tokenizer.json")
+        )
+
+        val availableModels = (defaultModels + additionalModels)
+            .associateBy { "${it.name}_${it.dtype}" }
+
+        val requestedModels = InstrumentationRegistry.getArguments()
+            .getString("embedding_models")
+
+        val models = if (requestedModels == null) {
+            defaultModels
+        } else {
+            requestedModels.split(",")
+                .map { it.trim() }
+                .distinct()
+                .map { key ->
+                    requireNotNull(availableModels[key]) {
+                        "Unknown embedding configuration: '$key'. " +
+                            "Available: ${availableModels.keys.joinToString(", ")}"
+                    }
+                }
+        }
 
         for ((name, dtype, expectedDim, modelFilename, tokenizerFilename) in models) {
             val modelFile = File(baseDir, modelFilename)
