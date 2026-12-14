@@ -427,8 +427,20 @@ Defines the configuration of each pipeline component:
 | Parameter | Type | Description | Supported Values |
 | --- | --- | --- | --- |
 | `backend` | string | Inference backend | `cpu`, `xnnpack`, `nnapi` |
-| `model_name` | string | Embedding model | `all-minilm-l6-v2`, `all-minilm-l12-v2`, `embeddinggemma`, `bge-small-en-v1.5`, `bge-base-en-v1.5`, `bge-large-en-v1.5` |
+| `model_name` | string | Embedding model | `all-minilm-l6-v2`, `all-minilm-l12-v2`, `embeddinggemma` (currently not working; see [#31](https://github.com/upb-cn/MoRAGBench/issues/31)), `bge-small-en-v1.5`, `bge-base-en-v1.5`, `bge-large-en-v1.5` |
 | `dtype` | string | Weight precision | Model-dependent; see below |
+
+### EmbeddingGemma — known issue
+
+**EmbeddingGemma is currently not working on Android.** The FP32 configuration
+reproducibly crashes in the native `HFTokenizer` during tokenization on the
+tested OPPO, OnePlus and Samsung devices. Normal benchmark execution uses the
+same tokenizer path and is expected to be affected. Other precision
+configurations have not been validated.
+
+Do not use `embeddinggemma` for Android benchmarks until this issue is resolved.
+See [issue #31](https://github.com/upb-cn/MoRAGBench/issues/31) for reproduction
+details and investigation progress.
 
 ### BGE-small-en-v1.5, BGE-base-en-v1.5 and BGE-large-en-v1.5
 
