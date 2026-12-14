@@ -73,8 +73,8 @@ inside the app-private files directory under `embedding_threading_models/`:
 The model and tokenizer sources used locally are:
 
 - `client/task_files/embedding/bge-small-en-v1.5_float32/`
-- `client/task_files/embedding/bge-base-en-v1.5_FLOAT32/`
-- `client/task_files/embedding/all-minilm-l6-v2/`
+- `client/task_files/embedding/bge-base-en-v1.5_float32/`
+- `client/task_files/embedding/all-minilm-l6-v2_int8/`
 
 From the `android/` directory, build both APKs:
 
@@ -192,7 +192,7 @@ For a debuggable installation of `com.example.cli`, copy each model and tokenize
 
 ## Reproduction path details
 
-The Python validator expects `model.onnx` and `tokenizer.json` inside the selected model directory under `client/task_files/embedding/`: `bge-small-en-v1.5_float32/`, `bge-base-en-v1.5_FLOAT32/`, or `all-minilm-l6-v2/`. Override the parent directory with `--models-dir` if necessary. Saved Android results default to `client/embedding_threading_validation/`; override that directory with `--android-results`.
+The Python validator expects `model.onnx` and `tokenizer.json` inside the selected model directory under `client/task_files/embedding/`: `bge-small-en-v1.5_float32/`, `bge-base-en-v1.5_float32/`, or `all-minilm-l6-v2_int8/`. Override the parent directory with `--models-dir` if necessary. Saved Android results default to `client/embedding_threading_validation/`; override that directory with `--android-results`.
 
 The Android instrumentation test requires the same artifacts under `files/embedding_threading_models/` in the `com.example.cli` app-private directory, renamed as follows:
 
@@ -200,10 +200,10 @@ The Android instrumentation test requires the same artifacts under `files/embedd
 | --- | --- |
 | `bge-small-en-v1.5_float32/model.onnx` | `bge-small-model.onnx` |
 | `bge-small-en-v1.5_float32/tokenizer.json` | `bge-small-tokenizer.json` |
-| `bge-base-en-v1.5_FLOAT32/model.onnx` | `bge-base-model.onnx` |
-| `bge-base-en-v1.5_FLOAT32/tokenizer.json` | `bge-base-tokenizer.json` |
-| `all-minilm-l6-v2/model.onnx` | `minilm-model.onnx` |
-| `all-minilm-l6-v2/tokenizer.json` | `minilm-tokenizer.json` |
+| `bge-base-en-v1.5_float32/model.onnx` | `bge-base-model.onnx` |
+| `bge-base-en-v1.5_float32/tokenizer.json` | `bge-base-tokenizer.json` |
+| `all-minilm-l6-v2_int8/model.onnx` | `minilm-model.onnx` |
+| `all-minilm-l6-v2_int8/tokenizer.json` | `minilm-tokenizer.json` |
 
 The recorded ADB serial identifies the device used for this investigation; substitute your own device serial when reproducing the experiment. The model artifacts are local prerequisites and are not included with the captured JSON evidence.
 

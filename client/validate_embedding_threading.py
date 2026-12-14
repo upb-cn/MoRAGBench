@@ -22,14 +22,14 @@ MODELS = {
         "dim": 384,
     },
     "bge-base-en-v1.5": {
-        "directory": "bge-base-en-v1.5_FLOAT32",
+        "directory": "bge-base-en-v1.5_float32",
         "dtype": "float32",
         "prefix": "Represent this sentence for searching relevant passages: ",
         "pooling": "cls",
         "dim": 768,
     },
     "all-minilm-l6-v2": {
-        "directory": "all-minilm-l6-v2",
+        "directory": "all-minilm-l6-v2_int8",
         "dtype": "int8",
         "prefix": "",
         "pooling": "mean",

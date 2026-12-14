@@ -228,13 +228,13 @@ within-device repeatability.
 All eight model and tokenizer pairs were verified using SHA-256
 checksums on the Python host and each Android device.
 
-| Configuration | Local model directory |
+| Configuration | Local model directory (canonical name) |
 |---|---|
 | BGE-small FP32 | bge-small-en-v1.5_float32 |
-| BGE-base FP32 | bge-base-en-v1.5_FLOAT32 |
+| BGE-base FP32 | bge-base-en-v1.5_float32 |
 | BGE-large FP32 | bge-large-en-v1.5_float32 |
 | MiniLM-L6 FP32 | all-minilm-l6-v2_float32 |
-| MiniLM-L6 INT8 | all-minilm-l6-v2 |
+| MiniLM-L6 INT8 | all-minilm-l6-v2_int8 |
 | MiniLM-L12 FP32 | all-minilm-l12-v2_float32 |
 | MiniLM-L12 INT8 | all-minilm-l12-v2_int8 |
 | EmbeddingGemma FP32 | embeddinggemma_float32 |
@@ -897,7 +897,7 @@ The following Python code reproduces the comparisons:
 
     configs = {
         "all-minilm-l6-v2_int8": (
-            "all-minilm-l6-v2",
+            "all-minilm-l6-v2_int8",
             "minilm_android_tokens.json",
         ),
         "all-minilm-l6-v2_float32": (

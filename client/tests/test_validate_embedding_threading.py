@@ -14,6 +14,14 @@ sys.path.insert(0, str(CLIENT_DIR))
 import validate_embedding_threading as validator
 
 
+class ModelDirectoryTest(unittest.TestCase):
+    def test_model_directories_follow_canonical_naming(self):
+        for key, config in validator.MODELS.items():
+            with self.subTest(model=key):
+                expected = f"{config['name']}_{config['dtype']}"
+                self.assertEqual(config["directory"], expected)
+
+
 class ValidateVectorTest(unittest.TestCase):
     def test_valid_vector(self):
         vector = validator.validate_vector([1.0, 0.0], 2, "test")
