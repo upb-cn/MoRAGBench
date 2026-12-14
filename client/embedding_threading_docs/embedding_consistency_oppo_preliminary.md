@@ -14,7 +14,11 @@ The objectives are to evaluate embedding repeatability under default
 and single-threaded CPU execution and compare Android embeddings
 against Python ONNX Runtime references.
 
-The existing production embedding configuration is unchanged.
+The production embedding configuration was unchanged at the time
+of this preliminary investigation. Following review, MiniLM-L12
+was configured to use one intra-op thread for CPU inference.
+See the [controlled validation report](embedding_consistency_coverage.md)
+for the updated production policy.
 
 This investigation covers standard FP32 and INT8 MiniLM
 artifacts, not the optimized FP32-O1, FP32-O2, FP32-O3,

@@ -24,8 +24,34 @@ The main findings are:
 - EmbeddingGemma FP32 remains blocked by a native tokenizer crash
   reproduced on all three devices.
 
-No production embedding configuration, threading policy, tokenizer
-implementation or ONNX Runtime dependency is changed.
+Following review, MiniLM-L12 is configured to use one intra-op
+thread for CPU inference, covering both FP32 and INT8 configurations.
+This is a mitigation based on the observed repeatability results,
+not a root-cause fix. The reported experiments were conducted before
+this production configuration change, with threading explicitly
+selected by the instrumentation test.
+No tokenizer implementation or ONNX Runtime dependency is changed.
+
+### Production mitigation validation
+
+Following the MiniLM-L12 threading configuration change, the
+`validateMiniLML12ProductionThreading` instrumentation test passed
+on the OPPO CPH2791 using the isolated debug application.
+
+The test inherits the production registry's threading setting
+without overriding `intraOpNumThreads`. Both FP32 and INT8
+configurations were evaluated using two independent generator
+initializations and three inferences per initialization.
+
+All 12 embeddings had the expected dimension of 384, contained
+finite values and were nonzero. Exact repeatability was observed
+within each precision configuration.
+
+The targeted instrumentation execution completed with `OK (1 test)`.
+This validates the mitigation for the tested input and device,
+not universal determinism or end-to-end benchmark performance.
+The underlying threading root cause and Android-to-Python INT8
+numerical discrepancies remain unresolved.
 
 The earlier OPPO investigation is preserved separately in
 [Preliminary OPPO investigation](embedding_consistency_oppo_preliminary.md).
