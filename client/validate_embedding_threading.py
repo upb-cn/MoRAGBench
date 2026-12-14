@@ -49,6 +49,14 @@ MODELS = {
 }
 
 MODELS.update({
+    "bge-large-en-v1.5_float32": {
+        "name": "bge-large-en-v1.5",
+        "directory": "bge-large-en-v1.5_float32",
+        "dtype": "float32",
+        "prefix": "Represent this sentence for searching relevant passages: ",
+        "pooling": "cls",
+        "dim": 1024,
+    },
     "all-minilm-l6-v2_float32": {
         "name": "all-minilm-l6-v2",
         "directory": "all-minilm-l6-v2_float32",

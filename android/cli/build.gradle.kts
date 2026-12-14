@@ -21,6 +21,11 @@ android {
     }
 
     buildTypes {
+        debug {
+            if (providers.gradleProperty("embeddingValidation").orNull == "true") {
+                applicationIdSuffix = ".embeddingvalidation"
+            }
+        }
         release {
             isMinifyEnabled = false
             proguardFiles(

@@ -2,8 +2,22 @@
 
 Related issue: https://github.com/upb-cn/MoRAGBench/issues/24
 
-Follow-up investigation: [Extended Android embedding consistency validation](embedding_consistency_coverage.md),
-covering additional MiniLM configurations and the EmbeddingGemma tokenizer failure.
+Follow-up investigations:
+
+- [Extended Android embedding consistency validation](embedding_consistency_coverage.md):
+  controlled evaluation of eight attempted embedding configurations across
+  three Android devices, including 252 successfully collected embedding vectors,
+  cross-device numerical comparisons, MiniLM tokenizer parity, and the
+  reproducible EmbeddingGemma tokenizer failure.
+- [Preliminary OPPO investigation](embedding_consistency_oppo_preliminary.md):
+  earlier single-device results, including supplementary MiniLM-L12 INT8
+  default-threading inconsistencies.
+- [EmbeddingGemma crash evidence](../embedding_threading_validation/embeddinggemma_crash_summary.md):
+  sanitized crash signatures from the controlled three-device investigation.
+
+The remaining sections describe the historical threading investigation.
+Its reported environment and results are preserved separately from the
+controlled follow-up experiments.
 
 ## Scope
 

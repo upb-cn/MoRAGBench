@@ -39,6 +39,7 @@ class EmbeddingThreadingValidationTest {
         )
 
         val additionalModels = listOf(
+            TestModel("bge-large-en-v1.5", "float32", 1024, "bge-large-model.onnx", "bge-large-tokenizer.json"),
             TestModel("all-minilm-l6-v2", "float32", 384, "minilm-l6-float32-model.onnx", "minilm-l6-float32-tokenizer.json"),
             TestModel("all-minilm-l12-v2", "float32", 384, "minilm-l12-float32-model.onnx", "minilm-l12-float32-tokenizer.json"),
             TestModel("all-minilm-l12-v2", "int8", 384, "minilm-l12-int8-model.onnx", "minilm-l12-int8-tokenizer.json"),

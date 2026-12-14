@@ -1,38 +1,69 @@
 # Extended Android embedding consistency validation
 
+## Summary
+
+This investigation extends the embedding consistency investigation
+in issue #24 and PR #26 to additional model configurations and
+three Android devices.
+
+The controlled experiment collected 252 embedding vectors from
+42 successful instrumentation executions across seven model
+configurations.
+
+The main findings are:
+
+- All seven successful configurations exhibit exact single-thread
+  repeatability within each tested device.
+- Default-threading inconsistencies are reproduced on the OPPO
+  for BGE-small, BGE-base, BGE-large and MiniLM-L12 FP32.
+- No default-threading inconsistencies are observed on the OnePlus
+  or Samsung in the controlled sample.
+- MiniLM INT8 embeddings exhibit substantially larger cross-device
+  and Android-to-Python numerical differences than FP32 embeddings.
+- All tested MiniLM tokenizer arrays exactly match Python.
+- EmbeddingGemma FP32 remains blocked by a native tokenizer crash
+  reproduced on all three devices.
+
+No production embedding configuration, threading policy, tokenizer
+implementation or ONNX Runtime dependency is changed.
+
+The earlier OPPO investigation is preserved separately in
+[Preliminary OPPO investigation](embedding_consistency_oppo_preliminary.md).
+Its additional observations are not discarded when they are not
+reproduced in the controlled experiment.
+
 ## Scope
 
-This investigation extends the existing Android embedding threading
-investigation with additional embedding configurations:
+| Configuration | Dimension | Pooling | Controlled status |
+|---|---:|---|---|
+| BGE-small FP32 | 384 | CLS | Completed |
+| BGE-base FP32 | 768 | CLS | Completed |
+| BGE-large FP32 | 1024 | CLS | Completed |
+| MiniLM-L6 FP32 | 384 | MEAN | Completed |
+| MiniLM-L6 INT8 | 384 | MEAN | Completed |
+| MiniLM-L12 FP32 | 384 | MEAN | Completed |
+| MiniLM-L12 INT8 | 384 | MEAN | Completed |
+| EmbeddingGemma FP32 | 768 | MEAN | Blocked by tokenizer crash |
 
-- all-minilm-l6-v2 (FP32)
-- all-minilm-l12-v2 (FP32)
-- all-minilm-l12-v2 (INT8)
-- embeddinggemma (FP32)
-
-The objectives are to evaluate embedding repeatability under default
-and single-threaded CPU execution and compare Android embeddings
-against Python ONNX Runtime references.
-
-The existing production embedding configuration is unchanged.
-
-This investigation covers standard FP32 and INT8 MiniLM
-artifacts, not the optimized FP32-O1, FP32-O2, FP32-O3,
-or FP32-O4 variants.
-
-EmbeddingGemma coverage is limited to the FP32 artifact.
-Other precision and quantization configurations remain
-outside the scope of this investigation.
+The investigation covers standard FP32 and INT8 MiniLM artifacts.
+Optimized FP32-O1 through FP32-O4 variants and additional
+EmbeddingGemma precision configurations are outside its scope.
 
 ## Environment
 
-| Component | Value |
+The controlled experiments were performed on December 14, 2026.
+
+| Device | Model identifier | Android | API | Architecture |
+|---|---|---|---:|---|
+| OPPO | CPH2791 | 16 | 36 | arm64-v8a |
+| OnePlus | CPH2653 | 16 | 36 | arm64-v8a |
+| Samsung | SM-S948B | 16 | 36 | arm64-v8a |
+
+### Software environment
+
+| Component | Version or configuration |
 |---|---|
-| Device | OPPO Find X9 Pro (CPH2791) |
-| Android version | 16 |
-| Android API level | 36 |
-| Architecture | arm64-v8a |
-| Android ORT resolved dependency | 1.25.0 |
+| Android packaged ONNX Runtime | 1.25.0 |
 | Python ONNX Runtime | 1.30.0 |
 | NumPy | 2.4.3 |
 | Python tokenizers | 0.23.2 |
@@ -40,98 +71,169 @@ outside the scope of this investigation.
 | Python architecture | arm64 |
 | Execution provider | CPU |
 
-Experiments were performed on December 10, 2026.
-
 The Android embedding modules declare ONNX Runtime 1.23.0,
 while the LLM module declares 1.25.0. Gradle conflict resolution
-selects 1.25.0 for both the CLI debug runtime classpath and the
-Android instrumentation runtime classpath.
+selects 1.25.0 for the CLI debug and instrumentation runtime
+classpaths.
 
-Inspection of the packaged ARM64 libonnxruntime.so also
-identified version 1.25.0.
+Inspection of the packaged ARM64 libonnxruntime.so identified
+version 1.25.0. The loaded version was not queried directly
+in-process.
 
-The loaded runtime version was not queried directly in-process.
-The runtime version of the historical experiments was not
-independently verified.
+The historical investigation reported Android ONNX Runtime
+1.23.0, but its APK was not independently inspected.
 
-Both platforms use the ARM64 architecture family, but
-differ in hardware, operating systems, and ONNX Runtime
-versions. Therefore, their numerical differences cannot
-be attributed to threading or quantization alone.
+Consequently, this investigation does not constitute a controlled
+comparison between ONNX Runtime versions.
 
-Tokenizer artifact checksums match across platforms.
-Independent tokenizer diagnostics also confirmed exact
-Android-to-Python token array equality for all three
-additional MiniLM configurations.
+### Device build fingerprints
 
-## Test input
+OPPO:
 
-The same input sentence as the previous investigation was used:
+    OPPO/CPH2791EEA/OP5E8EL1:16/BP2A.250605.015/B.R4T3.1c61f13_4a32db_4a32dc:user/release-keys
 
-> The quick brown fox jumps over the lazy dog.
+OnePlus:
 
-All additional configurations use an empty query prefix.
+    OnePlus/CPH2653EEA/OP5D55L1:16/BP2A.250605.015/V.R4T3.11f6bd7_e90d13_e8a4fa:user/release-keys
+
+Samsung:
+
+    samsung/m3qxeea/m3q:16/BP4A.251205.006/S948BXXU2AZDE_OXM2AZDE:user/release-keys
+
+### APK provenance
+
+An opt-in isolated debug application was built using the Gradle
+property embeddingValidation=true.
+
+Application ID:
+
+    com.example.cli.embeddingvalidation
+
+Instrumentation application ID:
+
+    com.example.cli.embeddingvalidation.test
+
+This avoids replacing existing MoRAGBench installations or
+interfering with their application data.
+
+The same application and instrumentation APK artifacts were
+installed on all three devices.
+
+Application APK SHA-256:
+
+    bcd6b8b54e51d6c3b82790715a601b5c1483aded0ddafc7e2dedac36b6b625d7
+
+Instrumentation APK SHA-256:
+
+    31703089b275af5cc84b8b8dd2fd48e1a884821b6f82ca7eea5c5c4e5b3dd65f
+
+Both local APK checksums were verified again after completion
+of the controlled experiments.
 
 ## Experimental methodology
 
-Each successful instrumentation execution evaluates three
-MiniLM configurations under two threading modes:
+### Test input
+
+The same sentence as the historical investigation was used:
+
+> The quick brown fox jumps over the lazy dog.
+
+All three BGE configurations use the query prefix:
+
+    Represent this sentence for searching relevant passages:
+
+A trailing space separates the prefix from the sentence.
+MiniLM and EmbeddingGemma use an empty query prefix.
+
+### Threading and repetition protocol
+
+Each configuration is evaluated independently using two modes:
 
 - Default: no explicit intra-op thread count.
 - Single: intra-op thread count explicitly set to 1.
 
-Three embeddings are generated per model and threading mode,
-using the same initialized session within each mode.
+Each mode initializes its own embedding session and generates
+three embeddings using that session.
 
-Two independent successful instrumentation executions provide
-six embeddings per configuration and threading mode.
+Two independent instrumentation executions per configuration
+and device produce six vectors per threading mode.
 
-This produces 36 MiniLM embedding vectors for the primary
-analysis. An additional 18 vectors from the aborted combined
-execution are evaluated separately, giving 54 collected
-MiniLM vectors overall.
+The controlled dataset therefore contains:
 
-Android embeddings are generated using CPU execution and L2
-normalization. MiniLM uses attention-mask-aware mean pooling.
+- Seven successful configurations per device.
+- Fourteen successful instrumentation executions per device.
+- Forty-two successful instrumentation executions overall.
+- Eighty-four embedding vectors per device.
+- Two hundred and fifty-two embedding vectors overall.
 
-The Python reference uses CPUExecutionProvider, ONNX Runtime
-graph optimizations, mean pooling for token-level outputs,
-and L2 normalization.
+EmbeddingGemma is attempted separately so that its tokenizer
+failure cannot invalidate the other configurations' executions.
 
-The validation script checks metadata, vector dimensions,
-finite values and nonzero norms.
+Android and Python use CPU execution and L2 normalization.
+BGE uses CLS pooling and MiniLM uses attention-mask-aware mean
+pooling for token-level outputs.
 
-The following numerical metrics are reported:
+The Python reference uses CPUExecutionProvider and
+ORT_ENABLE_ALL graph optimization.
 
-- Cosine similarity against the Python reference.
+### Numerical metrics
+
+The analysis reports:
+
+- Exact numerical equality.
+- Cosine similarity.
 - Maximum absolute component-wise difference.
+- Minimum pairwise cosine similarity within each threading mode.
+- Maximum pairwise absolute difference within each threading mode.
 - L2 norm.
-- Exact equality within each threading mode.
-- Minimum pairwise cosine similarity.
-- Maximum pairwise absolute difference.
 
-An additional direct comparison evaluates default-threaded
-Android embeddings against the single-threaded Android baseline.
+Default-threaded embeddings are additionally compared against
+the first single-threaded embedding for the same configuration
+and device.
+
+Cross-device comparisons use the first single-threaded vector
+from each device after establishing within-device repeatability.
+
+Vectors from different devices are not pooled when calculating
+within-device repeatability.
 
 ## Model artifacts
 
-The following local model directories were used:
+All eight model and tokenizer pairs were verified using SHA-256
+checksums on the Python host and each Android device.
 
-| Configuration | Directory |
+| Configuration | Local model directory |
 |---|---|
+| BGE-small FP32 | bge-small-en-v1.5_float32 |
+| BGE-base FP32 | bge-base-en-v1.5_FLOAT32 |
+| BGE-large FP32 | bge-large-en-v1.5_float32 |
 | MiniLM-L6 FP32 | all-minilm-l6-v2_float32 |
+| MiniLM-L6 INT8 | all-minilm-l6-v2 |
 | MiniLM-L12 FP32 | all-minilm-l12-v2_float32 |
 | MiniLM-L12 INT8 | all-minilm-l12-v2_int8 |
 | EmbeddingGemma FP32 | embeddinggemma_float32 |
 
-All four model and tokenizer pairs were verified using SHA-256
-checksums on both the Python host and the Android device.
-
 ### Model SHA-256 checksums
+
+BGE-small FP32:
+
+    828e1496d7fabb79cfa4dcd84fa38625c0d3d21da474a00f08db0f559940cf35
+
+BGE-base FP32:
+
+    9bc579acdba21c253c62a9bf866891355a63ffa3442b52c8a37d75b2ccb91848
+
+BGE-large FP32:
+
+    69ed3f810d3b6d13f70dff9ca89966f39c0a0e877fb88211be7bcc070df2a2ce
 
 MiniLM-L6 FP32:
 
     6fd5d72fe4589f189f8ebc006442dbb529bb7ce38f8082112682524616046452
+
+MiniLM-L6 INT8:
+
+    4278337fd0ff3c68bfb6291042cad8ab363e1d9fbc43dcb499fe91c871902474
 
 MiniLM-L12 FP32:
 
@@ -147,7 +249,11 @@ EmbeddingGemma FP32:
 
 ### Tokenizer SHA-256 checksums
 
-All three MiniLM configurations:
+All three BGE configurations:
+
+    d241a60d5e8f04cc1b2b3e9ef7a4921b27bf526d9f6050ab90f9267a1f9e5c66
+
+All four MiniLM configurations:
 
     be50c3628f2bf5bb5e3a7f17b1f74611b2561a3a27eeab05e5aa30f411572037
 
@@ -155,208 +261,265 @@ EmbeddingGemma FP32:
 
     4dda02faaf32bc91031dc8c88457ac272b00c1016cc679757d1c441b248b9c47
 
-## Observations
+## Dataset integrity
 
-### Android repeatability
+All 252 controlled embedding JSON files were independently
+checked for:
 
-| Configuration | Threading | Exact equality | Minimum pairwise cosine | Maximum pairwise absolute difference |
-|---|---|---|---:|---:|
-| MiniLM-L6 FP32 | Default | Yes | 1.000000000000 | 0 |
-| MiniLM-L6 FP32 | Single | Yes | 1.000000000000 | 0 |
-| MiniLM-L12 FP32 | Default | No | 0.993687434328 | 0.020170778 |
-| MiniLM-L12 FP32 | Single | Yes | 1.000000000000 | 0 |
-| MiniLM-L12 INT8 | Default | Yes | 1.000000000000 | 0 |
-| MiniLM-L12 INT8 | Single | Yes | 1.000000000000 | 0 |
+- Exact expected filenames.
+- Model and precision metadata.
+- Threading mode and requested intra-op thread count.
+- Repetition index.
+- Input text and query prefix.
+- Pooling and normalization metadata.
+- Expected embedding dimensions.
+- Finite numerical values.
+- L2 norm within 1e-6 of unity.
 
-### Android-to-Python comparison
+All checks passed.
 
-The table reports the worst observed cosine similarity and
-largest absolute difference across six vectors per mode.
+The maximum observed absolute L2 norm error was
+5.320668816644e-08.
 
-| Configuration | Threading | Minimum cosine | Maximum absolute difference |
-|---|---|---:|---:|
-| MiniLM-L6 FP32 | Default | 1.000000000000 | 1.70620587e-07 |
-| MiniLM-L6 FP32 | Single | 1.000000000000 | 1.70620587e-07 |
-| MiniLM-L12 FP32 | Default | 0.995586430170 | 0.0155478798 |
-| MiniLM-L12 FP32 | Single | 0.999999999999 | 1.77501041e-07 |
-| MiniLM-L12 INT8 | Default | 0.998174975869 | 0.00976669273 |
-| MiniLM-L12 INT8 | Single | 0.998174975869 | 0.00976669273 |
+These checks establish dataset integrity, not numerical
+correctness of the embeddings.
 
-### Cross-threading comparison
+## Results
 
-Each default-threaded Android vector was compared directly
-against the first single-threaded Android vector.
+### Within-device repeatability
 
-| Configuration | Exact matches | Maximum absolute difference |
+The following counts compare each threading mode against the
+first single-threaded vector of the corresponding configuration
+and device.
+
+| Configuration | OPPO default | OPPO single | OnePlus default | OnePlus single | Samsung default | Samsung single |
+|---|---:|---:|---:|---:|---:|---:|
+| BGE-small FP32 | 5/6 | 6/6 | 6/6 | 6/6 | 6/6 | 6/6 |
+| BGE-base FP32 | 3/6 | 6/6 | 6/6 | 6/6 | 6/6 | 6/6 |
+| BGE-large FP32 | 5/6 | 6/6 | 6/6 | 6/6 | 6/6 | 6/6 |
+| MiniLM-L6 FP32 | 6/6 | 6/6 | 6/6 | 6/6 | 6/6 | 6/6 |
+| MiniLM-L6 INT8 | 6/6 | 6/6 | 6/6 | 6/6 | 6/6 | 6/6 |
+| MiniLM-L12 FP32 | 5/6 | 6/6 | 6/6 | 6/6 | 6/6 | 6/6 |
+| MiniLM-L12 INT8 | 6/6 | 6/6 | 6/6 | 6/6 | 6/6 | 6/6 |
+| Total | 36/42 | 42/42 | 42/42 | 42/42 | 42/42 | 42/42 |
+
+All 126 single-threaded vectors match their respective
+within-device baselines.
+
+Of the 126 default-threaded vectors, 120 match their respective
+single-threaded baselines.
+
+All six divergent default-threaded vectors occur on the OPPO.
+
+These counts describe the collected sample and should not be
+interpreted as estimates of general failure probabilities.
+
+### OPPO default-threading deviations
+
+| Configuration | Minimum pairwise cosine | Maximum pairwise absolute difference |
 |---|---:|---:|
-| MiniLM-L6 FP32 | 6/6 | 0 |
-| MiniLM-L12 FP32 | 4/6 | 0.0155479856767 |
-| MiniLM-L12 INT8 | 6/6 | 0 |
+| BGE-small FP32 | 0.960507392946 | 0.106986642 |
+| BGE-base FP32 | 0.966061115473 | 0.0291728824 |
+| BGE-large FP32 | 0.986234726695 | 0.0166051835 |
+| MiniLM-L12 FP32 | 0.908544918271 | 0.096754916 |
 
-### MiniLM-L6 FP32
+The remaining OPPO configurations exhibit exact repeatability
+under both threading modes.
 
-All 12 Android embeddings are exactly identical across both
-threading modes and both successful instrumentation executions.
+All OnePlus and Samsung configurations exhibit exact
+repeatability under both threading modes.
 
-Android and Python embeddings agree closely, with a maximum
-absolute difference of approximately 1.71e-07.
+### Individual divergent vectors
 
-No default-threading inconsistency was observed under the
-tested conditions.
+The following table reports every divergent default-threaded
+vector in the controlled experiment, compared against Python.
 
-### MiniLM-L12 FP32
+Repetition indices are zero-based.
 
-Two of six default-threaded embeddings differ from the
-single-threaded Android baseline.
+| Configuration | Run | Repetition | Cosine to Python | Maximum absolute difference |
+|---|---:|---:|---:|---:|
+| BGE-small FP32 | 1 | 0 | 0.960507403135 | 0.106986653 |
+| BGE-base FP32 | 1 | 2 | 0.994053090431 | 0.0121885546 |
+| BGE-base FP32 | 2 | 0 | 0.994708425596 | 0.0130457078 |
+| BGE-base FP32 | 2 | 1 | 0.969765169722 | 0.0280799649 |
+| BGE-large FP32 | 2 | 0 | 0.986234692321 | 0.016605198 |
+| MiniLM-L12 FP32 | 1 | 1 | 0.908544923422 | 0.0967549596 |
 
-Both divergent embeddings occur in the first successful
-instrumentation execution, at repetitions 0 and 1.
+The deviations are not restricted to the first inference
+of an initialized session.
 
-Their cosine similarities against the Python reference are:
+The results reproduce the historical BGE threading
+inconsistency with an APK containing ONNX Runtime 1.25.0.
 
-- Repetition 0: 0.998597892626
-- Repetition 1: 0.995586430170
+They also reproduce the preliminary MiniLM-L12 FP32
+default-threading inconsistency.
 
-The remaining four default-threaded embeddings are exactly
-identical to the single-threaded Android baseline.
+A shared root cause has not been established.
 
-All six single-threaded embeddings are exactly identical
-and agree closely with the Python reference.
+### Android-to-Python single-thread comparison
 
-This extends the observed default-threading inconsistency
-beyond the previously investigated BGE model family.
+The single-threaded embeddings are exactly repeatable within
+each device, so the following metrics describe each device's
+stable single-thread baseline.
 
-A shared underlying root cause has not been established.
+| Configuration | OPPO cosine | OPPO max diff | OnePlus cosine | OnePlus max diff | Samsung cosine | Samsung max diff |
+|---|---:|---:|---:|---:|---:|---:|
+| BGE-small FP32 | 1.000000000000 | 1.59775478e-07 | 0.999999999999 | 1.69931444e-07 | 1.000000000000 | 1.59775478e-07 |
+| BGE-base FP32 | 0.999999999998 | 2.35601001e-07 | 0.999999999997 | 3.49124843e-07 | 0.999999999998 | 2.35601001e-07 |
+| BGE-large FP32 | 0.999999999999 | 1.70305803e-07 | 0.999999999999 | 1.62742243e-07 | 0.999999999999 | 1.70305803e-07 |
+| MiniLM-L6 FP32 | 1.000000000000 | 1.70620587e-07 | 1.000000000000 | 1.62224723e-07 | 1.000000000000 | 1.70620587e-07 |
+| MiniLM-L6 INT8 | 0.997797120365 | 0.0102672692 | 0.993130045624 | 0.0211025205 | 0.997797120365 | 0.0102672692 |
+| MiniLM-L12 FP32 | 0.999999999999 | 1.77501041e-07 | 0.999999999999 | 1.77501041e-07 | 0.999999999999 | 1.77501041e-07 |
+| MiniLM-L12 INT8 | 0.998174975869 | 0.00976669273 | 0.992618035972 | 0.0200605401 | 0.998174975869 | 0.00976669273 |
 
-### MiniLM-L12 INT8
+FP32 single-threaded embeddings agree closely with Python
+across all three devices.
 
-All 12 Android embeddings from the two successful executions
-are exactly identical across both threading modes.
+Both MiniLM INT8 configurations exhibit larger numerical
+differences from their corresponding Python INT8 references.
 
-However, Android-to-Python cosine similarity is approximately
-0.998175, with a maximum absolute difference of 0.00976669273.
+The INT8 discrepancies are larger on the OnePlus than on
+the OPPO or Samsung.
 
-This resembles the cross-runtime discrepancy previously
-reported for MiniLM-L6 INT8.
+These observations do not establish the underlying numerical
+cause or the impact on retrieval quality.
 
-The cause of the discrepancy remains unresolved.
+### Direct cross-device comparison
+
+The first single-threaded vector from each device was compared
+against the corresponding vector from each other device.
+
+Seven configurations and three device pairs produce 21
+cross-device comparisons.
+
+| Configuration | OPPO vs Samsung exact | OPPO vs OnePlus cosine | OPPO vs OnePlus max diff |
+|---|---|---:|---:|
+| BGE-small FP32 | Yes | 1.000000000000 | 1.192092895508e-07 |
+| BGE-base FP32 | Yes | 0.999999999998 | 2.719461917877e-07 |
+| BGE-large FP32 | Yes | 0.999999999999 | 1.601874828339e-07 |
+| MiniLM-L6 FP32 | Yes | 1.000000000000 | 1.210719347000e-07 |
+| MiniLM-L6 INT8 | Yes | 0.992452696748 | 2.098411135375e-02 |
+| MiniLM-L12 FP32 | Yes | 1.000000000000 | 1.452863216400e-07 |
+| MiniLM-L12 INT8 | Yes | 0.992409402907 | 2.025482058525e-02 |
+
+OPPO and Samsung produce exactly identical single-thread
+embeddings for all seven successful configurations.
+
+None of the OnePlus single-thread baselines is exactly
+identical to the corresponding OPPO or Samsung baseline.
+
+Because OPPO and Samsung baselines are identical, the
+OnePlus-to-Samsung comparison metrics equal the corresponding
+OnePlus-to-OPPO metrics.
+
+Seven of the 21 cross-device comparisons are exact.
+
+The FP32 cross-device differences are small, while the
+INT8 differences are approximately five orders of magnitude
+larger in maximum absolute component-wise difference.
+
+Within-device repeatability does not imply cross-device
+numerical equality.
+
+The cause of the cross-device INT8 differences remains
+unresolved.
 
 ### MiniLM tokenizer parity
 
-Independent Android instrumentation tests captured tokenizer
-outputs for all three additional MiniLM configurations using
-the same input sentence and verified tokenizer artifacts.
+Independent tokenizer instrumentation tests were executed
+for all four MiniLM configurations on all three devices.
 
-The Android arrays were compared element by element against
-the Python tokenizer outputs.
+For each configuration, Android and Python tokenizer outputs
+were compared element by element.
 
-| Configuration | Input IDs | Attention mask | Token type IDs |
-|---|---|---|---|
-| MiniLM-L6 FP32 | Exact | Exact | Exact |
-| MiniLM-L12 FP32 | Exact | Exact | Exact |
-| MiniLM-L12 INT8 | Exact | Exact | Exact |
+| Device | Input IDs | Attention masks | Token type IDs | Matching elements |
+|---|---|---|---|---:|
+| OPPO | 4/4 exact | 4/4 exact | 4/4 exact | 1536/1536 |
+| OnePlus | 4/4 exact | 4/4 exact | 4/4 exact | 1536/1536 |
+| Samsung | 4/4 exact | 4/4 exact | 4/4 exact | 1536/1536 |
 
-Each array contains 128 elements. All nine array comparisons
-passed, representing 1,152 matching individual elements.
+Each array contains 128 elements.
 
-The raw Android tokenizer outputs are preserved in:
+All 36 arrays and all 4608 individual elements match exactly.
 
-    client/embedding_threading_validation/coverage_oppo_tokenizer/
+The observed embedding discrepancies persist despite the
+tokenizer agreement established in these diagnostic executions.
 
-These results establish tokenizer parity for the tested
-sentence in independent diagnostic executions. They do not
-retrospectively verify the inputs of every embedding
-measurement or establish universal tokenizer equivalence.
+These separate diagnostics do not retrospectively verify
+every inference input or establish universal tokenizer
+equivalence.
 
-The observed embedding discrepancies therefore persist
-despite verified tokenizer parity in these diagnostics.
-Their numerical root causes remain unresolved.
+### Preliminary MiniLM-L12 INT8 observation
 
-### Supplementary analysis of the aborted execution
+The preliminary OPPO investigation collected two divergent
+MiniLM-L12 INT8 default-threaded embeddings during an
+execution that subsequently aborted during EmbeddingGemma
+tokenization.
 
-The initial combined execution produced all 18 expected MiniLM
-vectors before aborting during EmbeddingGemma tokenization.
+Their cosine similarities against the single-threaded Android
+baseline were 0.998676224719 and 0.999095167473.
 
-These vectors are preserved separately in:
+The maximum absolute differences were 0.00794500112534
+and 0.00595503760269, respectively.
 
-    client/embedding_threading_validation/coverage_oppo_run_1_partial/
+The deviations occurred at repetitions 0 and 2.
 
-Each vector was compared against the corresponding model's
-first single-threaded vector from coverage_oppo_run_2.
+This inconsistency was not reproduced in the controlled
+three-device experiment.
 
-All six MiniLM-L6 FP32 vectors and all six MiniLM-L12 FP32
-vectors from the partial execution exactly match their
-respective single-threaded baselines.
+The earlier evidence is retained because non-reproduction
+in a finite sample does not invalidate a previously observed
+deviation.
 
-However, two MiniLM-L12 INT8 default-threaded vectors differ
-from the single-threaded baseline:
-
-| Repetition | Cosine to Android baseline | Maximum absolute difference |
-|---|---:|---:|
-| 0 | 0.998676224719 | 0.00794500112534 |
-| 2 | 0.999095167473 | 0.00595503760269 |
-
-All three single-threaded MiniLM-L12 INT8 vectors exactly
-match the baseline.
-
-Combining the partial execution with the two successful
-executions gives the following exact-match counts against
-the corresponding single-threaded Android baselines:
-
-| Configuration | Default | Single |
-|---|---:|---:|
-| MiniLM-L6 FP32 | 9/9 | 9/9 |
-| MiniLM-L12 FP32 | 7/9 | 9/9 |
-| MiniLM-L12 INT8 | 7/9 | 9/9 |
-
-The supplementary results demonstrate that the observed
-default-threading inconsistency is not exclusive to FP32
-models and is not restricted to the first inference.
-
-All 27 single-threaded vectors match their respective
-model baselines exactly.
-
-The partial execution is reported separately because the
-overall instrumentation test did not complete successfully.
-Its MiniLM results nevertheless provide relevant numerical
-evidence and must not be discarded.
-
-A common root cause for the FP32 and INT8 deviations has
-not been established.
+See the [preliminary OPPO report](embedding_consistency_oppo_preliminary.md)
+for the complete methodology, numerical results and reproduction
+instructions.
 
 ### EmbeddingGemma FP32
 
-The Python reference successfully generates a finite,
-normalized 768-dimensional embedding using the current
-first-output selection behavior.
+Two independent primary attempts were made on each device.
 
-Android instrumentation aborts during native tokenization.
+| Device | Failed attempts | Android embedding vectors |
+|---|---:|---:|
+| OPPO | 2/2 | 0 |
+| OnePlus | 2/2 | 0 |
+| Samsung | 2/2 | 0 |
 
-The failure was observed in an execution containing all four
-additional configurations and reproduced independently in an
-EmbeddingGemma-only execution.
+All six primary attempts abort during native tokenization
+with SIGABRT in libhftokenizer.so.
 
-The native crash reports SIGABRT in libhftokenizer.so.
-Relevant stack frames include:
+An additional supplementary OPPO attempt reproduces the
+same failure.
+
+Relevant crash signatures include:
 
 - core::result::unwrap_failed
 - AddedVocabulary::split_with_indices
+- PreTokenizedString::split
 - AddedVocabulary::extract_and_normalize
 - HFTokenizer_tokenize
+- SentenceEmbedding.encode
 
-The observed failure occurs during tokenization, before ONNX
-inference for the failing input.
+The failure occurs before ONNX inference for the failing
+input. No Android EmbeddingGemma vectors were collected.
 
-No Android EmbeddingGemma vectors were produced.
+The underlying Rust panic reason remains unresolved.
 
-The exact tokenizer failure mechanism remains unresolved.
+See the [sanitized crash evidence](../embedding_threading_validation/embeddinggemma_crash_summary.md).
 
-A separate output-selection concern was also identified.
+Raw crash logs and tombstones are excluded from the repository
+because they may contain unrelated or sensitive diagnostic data.
+
+### Separate EmbeddingGemma output-selection concern
+
+The preliminary investigation identified a separate concern
+in the current output-selection behavior.
+
 The inspected ONNX artifact exposes last_hidden_state as its
 first output and sentence_embedding as its second output.
 
-The current Android and Python validation paths select the
-first output, although the Android model configuration names
+The Android and Python validation paths select the first
+output, although the Android configuration names
 sentence_embedding.
 
 A Python diagnostic comparison between normalized masked
@@ -364,38 +527,79 @@ mean pooling of last_hidden_state and normalized
 sentence_embedding produced cosine similarity of approximately
 0.033383.
 
-This observation warrants a separate investigation.
-It does not establish Android numerical agreement or retrieval
-quality for EmbeddingGemma.
+This observation warrants separate investigation.
 
-No tokenizer or production output-selection changes are
-introduced by this investigation.
+It does not explain the tokenizer crash, establish Android
+numerical agreement, or establish retrieval quality.
+
+## Interpretation and limitations
+
+- The controlled experiment covers three devices and one input
+  sentence.
+- Each successful configuration has six measurements per
+  threading mode and device.
+- All seven successful configurations exhibit exact
+  within-device single-thread repeatability in the collected
+  sample.
+- Default-threading inconsistency is reproduced on the OPPO
+  for all three BGE configurations and MiniLM-L12 FP32.
+- The absence of observed deviations on OnePlus and Samsung
+  does not establish that these devices are universally
+  unaffected.
+- The preliminary MiniLM-L12 INT8 inconsistency is not
+  reproduced in the controlled experiment.
+- The observed deviations are not exclusive to FP32 models
+  or restricted to the first inference.
+- No universal FP32 threading policy can be inferred.
+- The threading root cause remains unresolved.
+- No controlled Android ONNX Runtime version comparison
+  has been performed.
+- Cross-device differences cannot be attributed solely to
+  hardware.
+- Cross-runtime numerical differences cannot be attributed
+  solely to quantization.
+- MiniLM tokenizer agreement is established only for the
+  tested sentence and separate diagnostic executions.
+- EmbeddingGemma Android numerical validation remains blocked.
+- Retrieval quality, latency and resource consumption were
+  not evaluated.
+
+Further investigation should address the threading root cause,
+controlled ONNX Runtime version comparisons, MiniLM INT8
+numerical discrepancies, additional input sentences and
+EmbeddingGemma tokenization and output selection.
 
 ## Reproduction
 
-### Android model provisioning
+### Prerequisites
 
-Place the model and tokenizer files in the application-private
-files/embedding_threading_models/ directory.
+- Android device accessible through ADB.
+- Python environment with the client dependencies installed.
+- All required ONNX models and tokenizer artifacts.
+- Android build environment configured for the repository.
 
-Use the provisioning procedure described in README.md.
+Execute the following commands from the repository root.
 
-The additional configurations expect these filenames:
+### Build the isolated validation APKs
 
-| Configuration | Model filename | Tokenizer filename |
-|---|---|---|
-| MiniLM-L6 FP32 | minilm-l6-float32-model.onnx | minilm-l6-float32-tokenizer.json |
-| MiniLM-L12 FP32 | minilm-l12-float32-model.onnx | minilm-l12-float32-tokenizer.json |
-| MiniLM-L12 INT8 | minilm-l12-int8-model.onnx | minilm-l12-int8-tokenizer.json |
-| EmbeddingGemma FP32 | embeddinggemma-float32-model.onnx | embeddinggemma-float32-tokenizer.json |
+    (cd android && ./gradlew :cli:assembleDebug :cli:assembleDebugAndroidTest -PembeddingValidation=true)
 
-Verify model and tokenizer checksums before running the tests.
+The embeddingValidation property adds an application ID suffix
+to the debug application. Normal builds retain the original
+application ID when this property is omitted.
 
-### Build and install
+The isolated build is intended for the targeted embedding and
+tokenizer validation instrumentation tests documented below.
+The existing ExampleInstrumentedTest assumes the standard
+application ID (com.example.cli), so running the complete
+instrumentation suite against the isolated application is not
+part of this validation procedure.
 
-From the repository root:
+The standard debug application and instrumentation APKs were
+also rebuilt successfully without the isolation property,
+and their original application IDs were verified.
 
-    (cd android && ./gradlew :cli:assembleDebug :cli:assembleDebugAndroidTest)
+Install the application and instrumentation APKs:
 
     adb -s YOUR_DEVICE_SERIAL install -r \
       android/cli/build/outputs/apk/debug/cli-debug.apk
@@ -403,205 +607,348 @@ From the repository root:
     adb -s YOUR_DEVICE_SERIAL install -r -t \
       android/cli/build/outputs/apk/androidTest/debug/cli-debug-androidTest.apk
 
-### Run the MiniLM experiment
+Verify the registered instrumentation runner:
+
+    adb -s YOUR_DEVICE_SERIAL shell pm list instrumentation
+
+The expected runner is:
+
+    com.example.cli.embeddingvalidation.test/androidx.test.runner.AndroidJUnitRunner
+
+Do not uninstall an existing MoRAGBench installation to
+resolve application signing conflicts.
+
+### Android model provisioning
+
+Create the application-private model directory:
+
+    adb -s YOUR_DEVICE_SERIAL shell run-as \
+      com.example.cli.embeddingvalidation \
+      mkdir -p files/embedding_threading_models
+
+The instrumentation expects the following filenames:
+
+| Configuration | Model filename | Tokenizer filename |
+|---|---|---|
+| BGE-small FP32 | bge-small-model.onnx | bge-small-tokenizer.json |
+| BGE-base FP32 | bge-base-model.onnx | bge-base-tokenizer.json |
+| BGE-large FP32 | bge-large-model.onnx | bge-large-tokenizer.json |
+| MiniLM-L6 FP32 | minilm-l6-float32-model.onnx | minilm-l6-float32-tokenizer.json |
+| MiniLM-L6 INT8 | minilm-model.onnx | minilm-tokenizer.json |
+| MiniLM-L12 FP32 | minilm-l12-float32-model.onnx | minilm-l12-float32-tokenizer.json |
+| MiniLM-L12 INT8 | minilm-l12-int8-model.onnx | minilm-l12-int8-tokenizer.json |
+| EmbeddingGemma FP32 | embeddinggemma-float32-model.onnx | embeddinggemma-float32-tokenizer.json |
+
+Use adb push to transfer each artifact to a temporary
+location under /data/local/tmp, then use run-as to copy
+it into the isolated application's private directory.
+
+For example, provision the BGE-small model:
+
+    adb -s YOUR_DEVICE_SERIAL push \
+      client/task_files/embedding/bge-small-en-v1.5_float32/model.onnx \
+      /data/local/tmp/bge-small-model.onnx
+
+    adb -s YOUR_DEVICE_SERIAL shell run-as \
+      com.example.cli.embeddingvalidation \
+      cp -n /data/local/tmp/bge-small-model.onnx \
+      files/embedding_threading_models/bge-small-model.onnx
+
+Verify the destination checksum:
+
+    adb -s YOUR_DEVICE_SERIAL shell run-as \
+      com.example.cli.embeddingvalidation \
+      sha256sum files/embedding_threading_models/bge-small-model.onnx
+
+Compare the result against the documented model checksum
+before removing the temporary file.
+
+Repeat for all required model and tokenizer artifacts.
+
+### Run embedding validation
+
+The supported configuration identifiers are:
+
+    bge-small-en-v1.5_float32
+    bge-base-en-v1.5_float32
+    bge-large-en-v1.5_float32
+    all-minilm-l6-v2_float32
+    all-minilm-l6-v2_int8
+    all-minilm-l12-v2_float32
+    all-minilm-l12-v2_int8
+    embeddinggemma_float32
+
+Run each configuration independently.
+
+For example:
 
     adb -s YOUR_DEVICE_SERIAL shell am instrument -w \
       -e class com.example.cli.EmbeddingThreadingValidationTest \
-      -e embedding_models all-minilm-l6-v2_float32,all-minilm-l12-v2_float32,all-minilm-l12-v2_int8 \
-      com.example.cli.test/androidx.test.runner.AndroidJUnitRunner
+      -e embedding_models bge-small-en-v1.5_float32 \
+      com.example.cli.embeddingvalidation.test/androidx.test.runner.AndroidJUnitRunner
 
-Run the instrumentation twice independently.
+Each successful execution produces six JSON files:
+three default-threaded and three single-threaded embeddings.
 
-Collect the 18 generated JSON files immediately after each
-successful execution, before starting another execution,
-because subsequent executions overwrite the output files.
+Android embedding results are written to:
 
-Android results are written to:
+    /sdcard/Android/data/com.example.cli.embeddingvalidation/files/embedding_threading_validation/
 
-    /sdcard/Android/data/com.example.cli/files/embedding_threading_validation/
+Collect the six configuration-specific files immediately
+after each execution, before repeating the same configuration.
 
-The committed successful datasets are located in:
+Subsequent executions overwrite existing output filenames.
 
-- client/embedding_threading_validation/coverage_oppo_run_2/
-- client/embedding_threading_validation/coverage_oppo_run_3/
+For example, using a shell that supports brace expansion:
 
-The directory numbering preserves the original experimental
-sequence. Run 1 was an aborted combined experiment. Its 18 MiniLM
-vectors are preserved in coverage_oppo_run_1_partial/
-and evaluated separately in the supplementary analysis.
+    mkdir -p results/run_1
 
-### Python comparison
+    adb -s YOUR_DEVICE_SERIAL pull \
+      /sdcard/Android/data/com.example.cli.embeddingvalidation/files/embedding_threading_validation/bge-small-en-v1.5_float32_{default,single}_{0,1,2}.json \
+      results/run_1/
 
-From the repository root:
+Repeat the instrumentation independently and collect the
+second execution's files in results/run_2/.
+
+Repeat this procedure for all seven successful configurations
+on each device, keeping each device's results separate.
+
+Run EmbeddingGemma independently. Its current tokenizer
+failure must not interrupt the other configurations.
+
+The instrumentation retains its original default model
+selection when embedding_models is omitted.
+
+### Preserved controlled datasets
+
+All directories below are relative to
+client/embedding_threading_validation/.
+
+| Device | First execution dataset | Second execution dataset |
+|---|---|---|
+| OPPO | coverage_oppo_controlled_run_1 | coverage_oppo_controlled_run_2 |
+| OnePlus | coverage_oneplus_run_1 | coverage_oneplus_run_2 |
+| Samsung | coverage_samsung_run_1 | coverage_samsung_run_2 |
+
+Each directory contains 42 embedding JSON files.
+
+The controlled dataset contains 252 embedding JSON files
+in total.
+
+The preliminary OPPO datasets remain separate.
+
+### Reproduce Android-to-Python comparisons
+
+Run the Python validator separately for each device.
+
+For example, reproduce the controlled OPPO analysis:
 
     python client/validate_embedding_threading.py \
       --run-dirs \
-      client/embedding_threading_validation/coverage_oppo_run_2 \
-      client/embedding_threading_validation/coverage_oppo_run_3 \
+      client/embedding_threading_validation/coverage_oppo_controlled_run_1 \
+      client/embedding_threading_validation/coverage_oppo_controlled_run_2 \
+      --model bge-small-en-v1.5_float32 \
+      --model bge-base-en-v1.5_float32 \
+      --model bge-large-en-v1.5_float32 \
       --model all-minilm-l6-v2_float32 \
+      --model all-minilm-l6-v2_int8 \
       --model all-minilm-l12-v2_float32 \
       --model all-minilm-l12-v2_int8
 
-The original Python model identifiers remain supported as
-aliases for the historical configurations.
+Substitute the corresponding OnePlus and Samsung result
+directories to reproduce their analyses.
 
-The Android instrumentation also preserves its original
-default model selection when embedding_models is omitted.
+Do not combine directories from different devices in a
+within-device repeatability analysis.
 
-### Supplementary comparison across all three executions
+The original Python model identifiers remain supported
+as aliases for the historical configurations.
 
-The validator accepts two or more distinct result directories.
-To reproduce the combined analysis of all 54 MiniLM vectors,
-run the following command from the repository root:
+### Reproduce direct cross-device comparisons
 
-    python client/validate_embedding_threading.py \
-      --run-dirs \
-      client/embedding_threading_validation/coverage_oppo_run_2 \
-      client/embedding_threading_validation/coverage_oppo_run_3 \
-      client/embedding_threading_validation/coverage_oppo_run_1_partial \
-      --model all-minilm-l6-v2_float32 \
-      --model all-minilm-l12-v2_float32 \
-      --model all-minilm-l12-v2_int8
+The following Python code compares the preserved
+single-thread baselines:
 
-The first single-threaded vector from the first supplied
-directory is used as the Android comparison baseline.
-Run 2 is deliberately listed first to reproduce the
-documented baseline comparisons.
+    import json
+    from itertools import combinations
+    from pathlib import Path
+    import numpy as np
 
-The expected Android baseline exact-match counts are:
+    root = Path("client/embedding_threading_validation")
 
-| Configuration | Default | Single |
-|---|---:|---:|
-| MiniLM-L6 FP32 | 9/9 | 9/9 |
-| MiniLM-L12 FP32 | 7/9 | 9/9 |
-| MiniLM-L12 INT8 | 7/9 | 9/9 |
+    devices = {
+        "OPPO": "coverage_oppo_controlled_run_1",
+        "OnePlus": "coverage_oneplus_run_1",
+        "Samsung": "coverage_samsung_run_1",
+    }
 
-The combined analysis includes the partial execution and
-does not replace the primary two-execution analysis.
+    configs = (
+        "bge-small-en-v1.5_float32",
+        "bge-base-en-v1.5_float32",
+        "bge-large-en-v1.5_float32",
+        "all-minilm-l6-v2_float32",
+        "all-minilm-l6-v2_int8",
+        "all-minilm-l12-v2_float32",
+        "all-minilm-l12-v2_int8",
+    )
 
-### MiniLM tokenizer parity reproduction
+    for config in configs:
+        vectors = {}
 
-Run the following instrumentation command separately for
-each additional MiniLM configuration:
+        for device, directory in devices.items():
+            path = root / directory / f"{config}_single_0.json"
+            data = json.loads(path.read_text())
+            vectors[device] = np.asarray(
+                data["embedding"], dtype=np.float64
+            )
+
+        for first, second in combinations(devices, 2):
+            a, b = vectors[first], vectors[second]
+            assert a.shape == b.shape
+
+            cosine = np.dot(a, b) / (
+                np.linalg.norm(a) * np.linalg.norm(b)
+            )
+
+            print(
+                config, first, second,
+                "exact=", np.array_equal(a, b),
+                "cosine=", f"{cosine:.12f}",
+                "max_diff=", f"{np.max(np.abs(a-b)):.12e}",
+            )
+
+The preserved dataset produces 21 comparisons,
+of which seven are exactly equal.
+
+### Reproduce MiniLM tokenizer diagnostics
+
+Run the tokenizer instrumentation independently for
+each of the four MiniLM configuration identifiers.
+
+For example:
 
     adb -s YOUR_DEVICE_SERIAL shell am instrument -w \
       -e class com.example.cli.EmbeddingTokenizerValidationTest \
       -e embedding_model all-minilm-l6-v2_float32 \
-      com.example.cli.test/androidx.test.runner.AndroidJUnitRunner
+      com.example.cli.embeddingvalidation.test/androidx.test.runner.AndroidJUnitRunner
 
-Repeat with all-minilm-l12-v2_float32 and
-all-minilm-l12-v2_int8 as the embedding_model argument.
+Repeat with:
 
-The Android token JSON files are generated under:
+    all-minilm-l6-v2_int8
+    all-minilm-l12-v2_float32
+    all-minilm-l12-v2_int8
 
-    /sdcard/Android/data/com.example.cli/files/embedding_tokenizer_validation/
+Tokenizer JSON files are written to:
 
-Retrieve the three configuration-specific JSON files using
-adb pull. The original MiniLM-L6 INT8 diagnostic remains
-the default when no embedding_model argument is supplied.
+    /sdcard/Android/data/com.example.cli.embeddingvalidation/files/embedding_tokenizer_validation/
 
-To reproduce the comparison using the preserved Android
-outputs, execute the following Python code from the
-repository root:
+The MiniLM-L6 INT8 diagnostic retains its historical
+output filename, minilm_android_tokens.json.
+
+The remaining filenames use the configuration identifier
+followed by _android_tokens.json.
+
+Retrieve all four files for each device.
+
+The preserved tokenizer datasets are:
+
+- coverage_oppo_controlled_tokenizer/
+- coverage_oneplus_tokenizer/
+- coverage_samsung_tokenizer/
+
+These directories are located under
+client/embedding_threading_validation/.
+
+The following Python code reproduces the comparisons:
 
     import json
     from pathlib import Path
     from tokenizers import Tokenizer
 
+    root = Path("client/embedding_threading_validation")
     models = Path("client/task_files/embedding")
-    results = Path(
-        "client/embedding_threading_validation/coverage_oppo_tokenizer"
-    )
     sentence = "The quick brown fox jumps over the lazy dog."
 
-    for config in (
-        "all-minilm-l6-v2_float32",
-        "all-minilm-l12-v2_float32",
-        "all-minilm-l12-v2_int8",
+    configs = {
+        "all-minilm-l6-v2_int8": (
+            "all-minilm-l6-v2",
+            "minilm_android_tokens.json",
+        ),
+        "all-minilm-l6-v2_float32": (
+            "all-minilm-l6-v2_float32",
+            "all-minilm-l6-v2_float32_android_tokens.json",
+        ),
+        "all-minilm-l12-v2_float32": (
+            "all-minilm-l12-v2_float32",
+            "all-minilm-l12-v2_float32_android_tokens.json",
+        ),
+        "all-minilm-l12-v2_int8": (
+            "all-minilm-l12-v2_int8",
+            "all-minilm-l12-v2_int8_android_tokens.json",
+        ),
+    }
+
+    arrays = 0
+    elements = 0
+
+    for directory in (
+        "coverage_oppo_controlled_tokenizer",
+        "coverage_oneplus_tokenizer",
+        "coverage_samsung_tokenizer",
     ):
-        android = json.loads(
-            (results / f"{config}_android_tokens.json").read_text()
-        )
-        assert android["model"] == config.rsplit("_", 1)[0]
-        assert android["input_text"] == sentence
+        for config, (model_dir, filename) in configs.items():
+            android = json.loads(
+                (root / directory / filename).read_text()
+            )
+            assert android["input_text"] == sentence
 
-        tokenizer = Tokenizer.from_file(
-            str(models / config / "tokenizer.json")
-        )
-        encoded = tokenizer.encode(sentence)
+            tokenizer = Tokenizer.from_file(
+                str(models / model_dir / "tokenizer.json")
+            )
+            encoded = tokenizer.encode(sentence)
 
-        for field, expected in {
-            "ids": encoded.ids,
-            "attention_mask": encoded.attention_mask,
-            "token_type_ids": encoded.type_ids,
-        }.items():
-            assert android[field] == expected, (config, field)
-            print(f"{config}: {field}: exact match")
+            for field, expected in {
+                "ids": encoded.ids,
+                "attention_mask": encoded.attention_mask,
+                "token_type_ids": encoded.type_ids,
+            }.items():
+                assert android[field] == expected, (
+                    directory, config, field
+                )
+                arrays += 1
+                elements += len(expected)
 
-All nine array comparisons are expected to pass.
+    print("Matching arrays:", arrays)
+    print("Matching elements:", elements)
 
-### Isolated EmbeddingGemma reproduction
+The preserved datasets produce 36 matching arrays
+and 4608 matching individual elements.
+
+### Reproduce the EmbeddingGemma blocker
+
+Run EmbeddingGemma separately:
 
     adb -s YOUR_DEVICE_SERIAL shell am instrument -w \
       -e class com.example.cli.EmbeddingThreadingValidationTest \
       -e embedding_models embeddinggemma_float32 \
-      com.example.cli.test/androidx.test.runner.AndroidJUnitRunner
+      com.example.cli.embeddingvalidation.test/androidx.test.runner.AndroidJUnitRunner
 
-This configuration is currently blocked by the native
-tokenizer failure on the tested device and model artifact.
+The tested artifact currently reproduces a native tokenizer
+crash on all three devices.
+
+Inspect the Android crash log locally. Do not publish complete
+logcat captures or tombstones without reviewing and sanitizing
+their contents.
 
 ### Python regression tests
 
-From the repository root, run the validator-specific tests:
+Run the validator-specific unit tests:
 
     python -m unittest discover -s client/tests -p 'test_validate_embedding_threading.py' -v
 
-To run the complete client Python test suite:
+Run the complete client Python test suite:
 
     (cd client/tests && python -m unittest discover -v)
 
-The validator-specific suite contains 13 tests covering
-vector validation, numerical comparisons, repeatability,
-baseline comparisons, and run-directory argument validation.
-
-All 13 validator tests and all 26 tests in the complete
-client Python test suite passed in the tested environment.
-
-The validator-specific unit tests require neither an Android
-device nor downloaded model artifacts.
-
-## Interpretation and limitations
-
-- The experiments cover one Android device and one input sentence.
-- The primary sample size is six embeddings per configuration
-  and threading mode, with three additional measurements per
-  configuration and mode from the partial execution.
-- MiniLM-L12 FP32 exhibits intermittent default-threading
-  inconsistency under the tested conditions.
-- Single threading eliminates the observed MiniLM-L12 FP32
-  variation in the collected successful executions.
-- MiniLM-L6 FP32 does not exhibit the same inconsistency
-  in the collected successful executions.
-- MiniLM-L12 INT8 is repeatable in the successful executions
-  but differs numerically from the Python reference.
-- The initial aborted combined execution is analyzed
-  separately from the two successful executions.
-- Its MiniLM-L12 INT8 results reveal two divergent
-  default-threaded embeddings, despite exact repeatability
-  in the two successful executions.
-- Across all three executions, all 27 single-threaded
-  MiniLM vectors match their respective model baselines.
-- The observed inconsistency is not exclusive to FP32
-  models or restricted to the first inference.
-- No universal FP32 threading policy can be inferred.
-- No controlled Android ONNX Runtime version comparison
-  has been performed.
-- Cross-runtime numerical differences cannot be attributed
-  solely to quantization without further investigation.
-- EmbeddingGemma Android numerical validation remains blocked.
-- Retrieval quality and performance were not evaluated.
-
-Further investigation should evaluate additional devices,
-input sentences, runtime versions, session initialization
-behavior, INT8 numerical discrepancies, and EmbeddingGemma
-tokenization and output selection.
+The validator-specific tests require neither Android devices
+nor downloaded model artifacts.
