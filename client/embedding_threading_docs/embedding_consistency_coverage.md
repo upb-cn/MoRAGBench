@@ -47,6 +47,20 @@ All 12 embeddings had the expected dimension of 384, contained
 finite values and were nonzero. Exact repeatability was observed
 within each precision configuration.
 
+The production regression test is now isolated in
+`MiniLML12ProductionThreadingTest` so that the original
+`EmbeddingThreadingValidationTest` reproduction commands do not
+require additional MiniLM-L12 artifacts.
+
+After building and installing the isolated debug and test APKs,
+and provisioning both MiniLM-L12 model and tokenizer pairs, run:
+
+```bash
+adb -s YOUR_DEVICE_SERIAL shell am instrument -w \
+  -e class com.example.cli.MiniLML12ProductionThreadingTest \
+  com.example.cli.embeddingvalidation.test/androidx.test.runner.AndroidJUnitRunner
+```
+
 The targeted instrumentation execution completed with `OK (1 test)`.
 This validates the mitigation for the tested input and device,
 not universal determinism or end-to-end benchmark performance.
