@@ -314,7 +314,10 @@ object SupportedEmbeddingModels {
             tokenizerPath = "embedding/all-minilm-l12-v2/tokenizer.json",
             useTokenTypeIds = true,
             outputTensorName = "sentence_embedding",
-            dim = 384
+            dim = 384,
+            // Default CPU threading produced inconsistent MiniLM-L12 embeddings on OPPO.
+            // Single-thread execution was deterministic across the tested FP32 and INT8 runs.
+            intraOpNumThreads = 1
         ),
         EmbeddingModel(
             modelPath = "embedding/embeddinggemma/model.onnx",

@@ -427,8 +427,20 @@ Defines the configuration of each pipeline component:
 | Parameter | Type | Description | Supported Values |
 | --- | --- | --- | --- |
 | `backend` | string | Inference backend | `cpu`, `xnnpack`, `nnapi` |
-| `model_name` | string | Embedding model | `all-minilm-l6-v2`, `all-minilm-l12-v2`, `embeddinggemma`, `bge-small-en-v1.5`, `bge-base-en-v1.5`, `bge-large-en-v1.5` |
+| `model_name` | string | Embedding model | `all-minilm-l6-v2`, `all-minilm-l12-v2`, `embeddinggemma` (currently not working; see [#31](https://github.com/upb-cn/MoRAGBench/issues/31)), `bge-small-en-v1.5`, `bge-base-en-v1.5`, `bge-large-en-v1.5` |
 | `dtype` | string | Weight precision | Model-dependent; see below |
+
+### EmbeddingGemma — known issue
+
+**EmbeddingGemma is currently not working on Android.** The FP32 configuration
+reproducibly crashes in the native `HFTokenizer` during tokenization on the
+tested OPPO, OnePlus and Samsung devices. Normal benchmark execution uses the
+same tokenizer path and is expected to be affected. Other precision
+configurations have not been validated.
+
+Do not use `embeddinggemma` for Android benchmarks until this issue is resolved.
+See [issue #31](https://github.com/upb-cn/MoRAGBench/issues/31) for reproduction
+details and investigation progress.
 
 ### BGE-small-en-v1.5, BGE-base-en-v1.5 and BGE-large-en-v1.5
 
@@ -458,7 +470,7 @@ To use BGE-large instead, set `rag_pipeline.embedding` to:
 
 The model preparation step downloads the FLOAT32 ONNX model and tokenizer. BGE-large is downloaded from `BAAI/bge-large-en-v1.5`; its ONNX model is approximately 1.34 GB, so ensure sufficient device storage and memory.
 
-On the tested Android device, default ONNX Runtime CPU threading produced inconsistent BGE-large embeddings. MoRAGBench therefore configures one intra-op thread for BGE-large when using the `cpu` backend. This produced deterministic embeddings matching Python ONNX Runtime within numerical tolerance. Other embedding models retain their existing threading defaults. The BGE-large single-thread setting does not apply to `xnnpack` or `nnapi`; the validated BGE-large configuration uses `backend: "cpu"`. Because BGE-large uses a single CPU intra-op thread in that configuration, embedding performance comparisons with other models must account for their different threading settings.
+Default ONNX Runtime CPU threading produced inconsistent embeddings for BGE-small, BGE-base, BGE-large and MiniLM-L12 on the tested OPPO device. MoRAGBench therefore configures one intra-op thread for these four models when using the `cpu` backend. For MiniLM-L12, this setting applies to both FP32 and INT8 configurations. Single-thread execution produced deterministic embeddings across the tested runs, although the numerical discrepancies between MiniLM INT8 and Python ONNX Runtime remain unresolved. Other embedding models retain their existing threading defaults. These single-thread settings do not apply to `xnnpack` or `nnapi`. Embedding performance comparisons must account for differences in threading settings. See the [embedding consistency validation report](client/embedding_threading_docs/embedding_consistency_coverage.md) for experimental results and limitations.
 
 On the tested Android device, the BGE-large end-to-end benchmark completed with the LLM setting `"prefill_chunk_size": 64`. A run with the larger default setting failed during an LLM memory allocation. The embedding model remains loaded while the LLM runs, so the larger BGE-large session may contribute to memory pressure; the precise cause has not been established. The successful test with chunk size 64 does not establish that this value is required on every device.
 
