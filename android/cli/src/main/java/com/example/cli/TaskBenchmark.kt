@@ -438,9 +438,11 @@ class TaskBenchmark(private val context: Context) {
 
         // Derive index path
         val indexPath = File(cacheDir, "faiss_$hash.index")
+        val completePath = File(cacheDir, "faiss_$hash.complete")
+        val cachedCount = completePath.takeIf { it.isFile }?.readText()?.trim()?.toLongOrNull()
 
-        if (taskConfig.ragPipeline.faiss.useCache && indexPath.exists()) {
-            // If caching is on and the index exists, load it from disk
+        if (taskConfig.ragPipeline.faiss.useCache && indexPath.exists() && cachedCount != null) {
+            // Only load indexes from a completed, verified build.
 
             // Update progress: Set source to cache
             progress.setIndexSourceToCache(documentCount)
@@ -450,6 +452,10 @@ class TaskBenchmark(private val context: Context) {
             if (!faissIndex.loadFrom(indexPath.absolutePath)) {
                 throw IllegalStateException("Failed to load cached index: ${indexPath.absolutePath}")
             }
+            val dbCount = getDB(hash, context).use { it.countEmbeddings() }
+            check(faissIndex.getTotal() == cachedCount && dbCount == cachedCount) {
+                "Cached FAISS index and database do not match; rebuild with use_cache=false"
+            }
             val loadEnd = System.nanoTime()
             faissMetrics.loadTimeNs = loadEnd - loadStart
 
@@ -458,6 +464,7 @@ class TaskBenchmark(private val context: Context) {
             taskConfig.ragPipeline.faiss.config.efSearch?.let { faissIndex.setEfSearch(it) }
         } else {
             // Else (caching off, or no saved index), build index from scratch
+            check(!completePath.exists() || completePath.delete()) { "Failed to invalidate FAISS cache" }
 
             // Update progress: Set source to scratch
             progress.setIndexSourceToScratch(documentCount)
@@ -480,6 +487,7 @@ class TaskBenchmark(private val context: Context) {
                 // Save to cache and measure time
                 val saveStart = System.nanoTime()
                 faissIndex.saveTo(indexPath.absolutePath)
+                completePath.writeText(faissIndex.getTotal().toString())
                 val saveEnd = System.nanoTime()
                 faissMetrics.saveTimeNs = saveEnd - saveStart
             }
@@ -512,6 +520,9 @@ class TaskBenchmark(private val context: Context) {
 
         val hash = getHash(task)
         val db = getDB(hash, context)
+
+        // Rebuilding FAISS must rebuild its ID-to-text mapping too.
+        db.clearAll()
 
         fun addChunksAndPersist(pending: List<PendingChunk>) {
             if (pending.isEmpty()) return
@@ -839,6 +850,13 @@ class TaskBenchmark(private val context: Context) {
                 val buildEnd = System.nanoTime()
                 faissMetrics.buildTimeMs = (buildEnd - buildStart) / 1_000_000L
             }
+            val expectedCount = faissMetrics.embeddingTimeNs.count
+            val indexCount = faissIndex.getTotal()
+            val dbCount = db.countEmbeddings()
+            check(expectedCount > 0 && indexCount == expectedCount && dbCount == expectedCount) {
+                "Incomplete retrieval index: embeddings=$expectedCount, FAISS=$indexCount, database=$dbCount"
+            }
+            LiveLogger.info("Retrieval index built: embeddings=$expectedCount FAISS=$indexCount database=$dbCount")
         } finally {
             // Close
             textChunker.close()
@@ -936,6 +954,7 @@ class TaskBenchmark(private val context: Context) {
         var systemPrompt = ""
         var contextText = ""
         val response = StringBuilder()
+        val llmConfig = taskConfig.ragPipeline.llm
 
         // Create metrics object
         val metrics = GenerationMetrics()
@@ -968,21 +987,27 @@ class TaskBenchmark(private val context: Context) {
                 if (labels == null) {
                     throw Exception("Faiss returned no results!")
                 }
-
+                if (labels.size != k) {
+                    throw Exception("Faiss returned ${labels.size} results, expected $k")
+                }
                 // Get topDocs text from DB
-                val topDocs = labels.map { db.getByFaissId(it)?.chunkText }
+                val rows = labels.map { label ->
+                    db.getByFaissId(label)
+                        ?: throw Exception("No database row for FAISS label $label")
+                }
+                if (questionIndex < 5) {
+                    LiveLogger.info("Retrieval question=$questionIndex labels=${labels.contentToString()} " +
+                        "scores=${topKChunksVec.distances?.contentToString()} " +
+                        "chunks=${rows.map { "${it.docId}:${it.chunkId}" }}")
+                }
 
                 // Prepare context
-                contextText = topDocs
-                    .filterNotNull()
+                contextText = rows
                     .mapIndexed { index, doc ->
-                        "[${index + 1}] $doc"
+                        "[${index + 1}] ${doc.chunkText ?: throw Exception("Missing text for FAISS label ${doc.faissId}")}"
                     }
                     .joinToString("\n\n")
             }
-
-            // Prepare system prompt
-            val llmConfig = taskConfig.ragPipeline.llm
 
             systemPrompt = llmConfig.systemPrompt
 

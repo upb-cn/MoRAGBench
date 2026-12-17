@@ -983,7 +983,7 @@ Java_com_example_faiss_FaissIndex_queryNative(
 
     apply_num_threads();
     try {
-        baseIndex->search(
+        g_index->search(
                 queryCount,
                 (const float*)qptr,
                 k,
