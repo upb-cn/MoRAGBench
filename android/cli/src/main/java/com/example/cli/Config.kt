@@ -232,4 +232,8 @@ One line only.""",
 
     @SerialName("ignore_eos")
     val ignoreEos: Boolean,
+
+    // Qwen3 only; default keeps configs without this field parsing
+    @SerialName("enable_thinking")
+    val enableThinking: Boolean = false,
 )

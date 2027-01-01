@@ -58,6 +58,7 @@ class OnnxEngine : InferenceEngine {
         config.defaultSystemPrompt = llmConfig.systemPrompt
         config.kvWindow = llmConfig.kvWindow
         config.prefillChunkSize = llmConfig.prefillChunkSize
+        config.enableThinking = config.IsThinkingModeAvailable && llmConfig.enableThinking
 
         val newLlm = LocalLLM(context, config)
         val loadStart = SystemClock.elapsedRealtime()

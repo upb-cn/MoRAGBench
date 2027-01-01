@@ -327,6 +327,7 @@ class TaskBenchmark(private val context: Context) {
         config.defaultSystemPrompt = llmConfig.systemPrompt
         config.kvWindow = llmConfig.kvWindow
         config.prefillChunkSize = llmConfig.prefillChunkSize
+        config.enableThinking = config.IsThinkingModeAvailable && llmConfig.enableThinking
 
         // init llm
         val llm = LocalLLM(context, config)
