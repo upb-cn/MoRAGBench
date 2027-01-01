@@ -100,6 +100,14 @@ class LocalLLM(private val context: Context, private val config: ModelConfig) {
                 // Using this because some "until" values are more than one token
                 val generatedText = StringBuilder()
 
+                // Qwen3 thinking mode: everything up to </think> is reasoning. It counts
+                // towards maxTokens but is not part of the answer, and stop sequences
+                // only apply to the answer (otherwise "\n" would stop inside the reasoning).
+                val thinking = config.IsThinkingModeAvailable && config.enableThinking
+                val thinkEndId = if (thinking) tokenizer.getTokenId("</think>") else -1
+                var inThinking = thinking
+                var skipLeadingBlank = false
+
                 onnxModel.runInferenceStreamingWithPastKV(
                     inputIds = inputIds,
                     shouldStop = { stopGeneration },
@@ -116,7 +124,31 @@ class LocalLLM(private val context: Context, private val config: ModelConfig) {
                             return@runInferenceStreamingWithPastKV
                         }
 
+                        if (inThinking) {
+                            tokenCounter++
+                            if (tokenId == thinkEndId) {
+                                inThinking = false
+                                skipLeadingBlank = true
+                            }
+                            if (tokenCounter >= maxTokens) {
+                                stop()
+                            }
+                            return@runInferenceStreamingWithPastKV
+                        }
+
                         val tokenStr = tokenizer.decode(intArrayOf(tokenId), skipSpecialTokens=true)
+
+                        // Drop the blank line(s) the model writes right after </think>
+                        if (skipLeadingBlank) {
+                            if (tokenStr.isBlank()) {
+                                tokenCounter++
+                                if (tokenCounter >= maxTokens) {
+                                    stop()
+                                }
+                                return@runInferenceStreamingWithPastKV
+                            }
+                            skipLeadingBlank = false
+                        }
 
                         // Skip initial prefix tokens (Qwen3 quirk)
                         if (!(config.modelName.equals("Qwen3", ignoreCase = true) && tokenCounter < 4)) {

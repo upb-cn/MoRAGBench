@@ -69,6 +69,7 @@ HELP: dict[str, str] = {
     "max_prompt_tokens": "Prompt budget. Auto = kv_window - max_tokens.",
     "generate_until": 'Stop sequences as a JSON list, e.g. ["\\n", "\\n\\n"]. Leave empty for none.',
     "ignore_eos": "If on, generation continues past the end-of-sequence token until max_tokens.",
+    "enable_thinking": "Qwen3 only: reason before answering. Reasoning counts towards max_tokens, so raise it (e.g. 1024).",
     "use_cache": "Reuse a serialized FAISS index on the phone if one exists.",
     "nprobe": "Clusters searched per query (<= nlist).",
     "nlist": "Number of IVF clusters (<= num_training_vectors).",

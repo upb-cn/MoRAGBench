@@ -1,6 +1,7 @@
 from classes.llm import SupportedLLMDType, SupportedLLM, LLM
+import json
 import os
-from huggingface_hub import snapshot_download
+from huggingface_hub import snapshot_download, hf_hub_download
 from huggingface_hub.utils import HfHubHTTPError
 import shutil
 
@@ -10,7 +11,61 @@ LLM_CONFIGS = {
     SupportedLLM.QWEN25_1_5B: ("onnx-community/Qwen2.5-1.5B", None),
     SupportedLLM.LLAMA32_1B: ("onnx-community/Llama-3.2-1B-Instruct-ONNX", None),
     SupportedLLM.SMOLLM2_1_7B: ("HuggingFaceTB/SmolLM2-1.7B-Instruct", None),
+    SupportedLLM.QWEN3_0_6B: ("onnx-community/Qwen3-0.6B-ONNX", None),
+    SupportedLLM.QWEN3_1_7B: ("onnx-community/Qwen3-1.7B-ONNX", None),
 }
+
+# Qwen3: (model file, sidecar files) per dtype. Sidecars keep their original
+# names because the .onnx graph refers to them by name.
+QWEN3_FILES_BY_DTYPE = {
+    SupportedLLM.QWEN3_0_6B: {
+        SupportedLLMDType.FLOAT32: ("model.onnx", ["model.onnx_data"]),
+        SupportedLLMDType.INT8: ("model_int8.onnx", []),
+        SupportedLLMDType.UINT8: ("model_uint8.onnx", []),
+        SupportedLLMDType.BNB4: ("model_bnb4.onnx", []),
+        SupportedLLMDType.Q4: ("model_q4.onnx", []),
+    },
+    SupportedLLM.QWEN3_1_7B: {
+        SupportedLLMDType.FLOAT32: ("model.onnx", ["model.onnx_data"]),
+        SupportedLLMDType.INT8: ("model_int8.onnx", []),
+        SupportedLLMDType.UINT8: ("model_uint8.onnx", []),
+        SupportedLLMDType.BNB4: ("model_bnb4.onnx", []),
+        SupportedLLMDType.Q4: ("model_q4.onnx", []),
+    },
+}
+
+# float16 and q4f16 exports use a float16 KV cache, but OnnxModel builds
+# float32 tensors (same limitation as Llama q4f16), so they are rejected early.
+QWEN3_UNSUPPORTED_DTYPES = {SupportedLLMDType.FLOAT16, SupportedLLMDType.Q4F16}
+
+
+def make_qwen3_tokenizer_compatible(dir_path: str, token: str | None):
+    """The native qwen_tokenizer library fails on Qwen3's tokenizer.json
+    ("Failed to init tokenizer"). Qwen3 shares Qwen2.5's BPE vocab and adds a few
+    tokens (<think>, </think>, tool tokens), so we write Qwen2.5's tokenizer.json
+    (known to load) with Qwen3's added_tokens. Refuses if the vocab differs."""
+    q3_path = os.path.join(dir_path, "tokenizer.json")
+    q25_path = hf_hub_download("onnx-community/Qwen2.5-0.5B", "tokenizer.json", token=token)
+
+    with open(q3_path, encoding="utf-8") as f:
+        q3 = json.load(f)
+    with open(q25_path, encoding="utf-8") as f:
+        q25 = json.load(f)
+
+    q25_added = {t["id"]: t["content"] for t in q25["added_tokens"]}
+    q3_added = {t["id"]: t["content"] for t in q3["added_tokens"]}
+    if (
+        q3["model"]["vocab"] != q25["model"]["vocab"]
+        or q3.get("pre_tokenizer") != q25.get("pre_tokenizer")
+        or any(q3_added.get(i) != c for i, c in q25_added.items())
+    ):
+        raise RuntimeError("Qwen3 tokenizer differs from Qwen2.5; cannot build a compatible tokenizer.json")
+
+    fixed = dict(q25)
+    fixed["added_tokens"] = q3["added_tokens"]
+    with open(q3_path, "w", encoding="utf-8") as f:
+        json.dump(fixed, f, ensure_ascii=False)
+
 
 def parse_llm(llm: LLM, token: str | None, llm_dir: str):
     name = llm.model_name
@@ -179,6 +234,48 @@ def parse_llm(llm: LLM, token: str | None, llm_dir: str):
                 )
 
             os.removedirs(os.path.join(dir_path, "onnx"))
+
+        except HfHubHTTPError as e:
+            if e.response is not None and e.response.status_code in (401, 403):
+                raise RuntimeError("Invalid or missing Hugging Face token") from e
+            else:
+                raise RuntimeError("Error downloading LLM model") from e
+    # Qwen3 (0.6B / 1.7B)
+    elif name in (SupportedLLM.QWEN3_0_6B, SupportedLLM.QWEN3_1_7B):
+        if dtype in QWEN3_UNSUPPORTED_DTYPES:
+            raise ValueError(
+                f"Dtype {dtype.value} is not supported for {name.value}: it needs a float16 KV cache, "
+                f"which the ONNX engine does not support yet"
+            )
+
+        model_name, sidecar_names = QWEN3_FILES_BY_DTYPE[name][dtype]
+
+        patterns = ["tokenizer.json", f"onnx/{model_name}"]
+        for sidecar in sidecar_names:
+            patterns.append(f"onnx/{sidecar}")
+
+        try:
+            snapshot_download(
+                repo_id=llm_hf_path,
+                local_dir=dir_path,
+                token=token,
+                allow_patterns=patterns,
+            )
+
+            shutil.move(
+                os.path.join(dir_path, "onnx", model_name),
+                os.path.join(dir_path, "model.onnx"),
+            )
+
+            for sidecar in sidecar_names:
+                shutil.move(
+                    os.path.join(dir_path, "onnx", sidecar),
+                    os.path.join(dir_path, sidecar),
+                )
+
+            os.removedirs(os.path.join(dir_path, "onnx"))
+
+            make_qwen3_tokenizer_compatible(dir_path, token)
 
         except HfHubHTTPError as e:
             if e.response is not None and e.response.status_code in (401, 403):

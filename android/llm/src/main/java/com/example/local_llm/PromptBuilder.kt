@@ -6,10 +6,26 @@ class PromptBuilder(
 ) {
     fun buildPromptTokens(messages: List<Message>, intent: PromptIntent, systemPrompt: String, modelFamily: String, maxPromptTokens: Int = DEFAULT_MAX_PROMPT_TOKENS): IntArray {
         val isLlama = modelFamily == "llama"
-        return when (intent) {
-            PromptIntent.CHAT -> buildQwenChatPrompt(messages, systemPrompt, maxPromptTokens)
+        // Qwen3 thinks by default. With thinking off, pre-fill an empty think block,
+        // exactly like Qwen3's chat template does for enable_thinking=False.
+        val suffix = if (config.IsThinkingModeAvailable && !config.enableThinking) emptyThinkBlock() else IntArray(0)
+        val budget = (maxPromptTokens - suffix.size).coerceAtLeast(1)
+        val tokens = when (intent) {
+            PromptIntent.CHAT -> buildQwenChatPrompt(messages, systemPrompt, budget)
             PromptIntent.QA -> if (isLlama) buildLlamaQA(messages[0].text, systemPrompt) else buildQwenQA(messages[0].text, systemPrompt)
         }
+        return tokens + suffix
+    }
+
+    // "<think>\n\n</think>\n\n"
+    private fun emptyThinkBlock(): IntArray {
+        val newlines = tokenizer.encode("\n\n").toList()
+        return buildList {
+            add(tokenizer.getTokenId("<think>"))
+            addAll(newlines)
+            add(tokenizer.getTokenId("</think>"))
+            addAll(newlines)
+        }.toIntArray()
     }
 
     private fun buildQwenQA(userInput: String, systemPrompt: String): IntArray {

@@ -22,9 +22,12 @@ private fun normalizeModelKey(name: String): String {
 
 object SupportedLLMs {
 
+    // float16 / q4f16 are left out: their KV cache is float16, OnnxModel uses float32 tensors
+    private val QWEN3_DTYPES = listOf("float32", "int8", "uint8", "bnb4", "q4")
+
     // Map each model name to its builder function
     private val builders: Map<String, (Context, ModelPathOverrides?) -> ModelConfig> =
-        mapOf(
+        mapOf<String, (Context, ModelPathOverrides?) -> ModelConfig>(
             normalizeModelKey("Qwen2.5-0.5B-Instruct-Int8") to
                     { ctx, o -> buildQwen05B(ctx, "int8", o) },
 
@@ -44,7 +47,14 @@ object SupportedLLMs {
                     { ctx, o -> buildLlama32_1B(ctx, "q4", o) },
             normalizeModelKey("SmolLM2-1.7B-Instruct-Q4") to
                     { ctx, o -> buildSmolLM2_1_7B(ctx, "q4", o) },
-        )
+        ) + QWEN3_DTYPES.flatMap { dtype ->
+            listOf(
+                normalizeModelKey("Qwen3-0.6B-$dtype") to
+                        { ctx, o -> buildQwen3(ctx, "qwen3-0.6B", dtype, o) },
+                normalizeModelKey("Qwen3-1.7B-$dtype") to
+                        { ctx, o -> buildQwen3(ctx, "qwen3-1.7B", dtype, o) },
+            )
+        }
 
     fun getAll(context: Context): List<ModelConfig> {
         return builders.values.map { buildFn -> buildFn(context, null) }
@@ -294,6 +304,69 @@ object SupportedLLMs {
             scalarPosId = false,
             usePositionIds = true,
             vocabSize = 49152
+        )
+    }
+
+    // Qwen3 (0.6B / 1.7B) — ChatML like Qwen2.5, plus optional thinking mode
+    private fun buildQwen3(
+        context: Context,
+        modelId: String,
+        dtype: String,
+        overrides: ModelPathOverrides?
+    ): ModelConfig {
+        val modelFolder = "llm/${modelId}_$dtype"
+        val defaultTokenizerPath = "$modelFolder/tokenizer.json"
+
+        val tokenizerSource =
+            overrides?.tokenizer
+                ?: TokenizerSource.Assets(defaultTokenizerPath)
+        val tokenizer = TokenizerBridge(context, tokenizerSource)
+
+        val effectiveTokenizerPath = when (tokenizerSource) {
+            is TokenizerSource.Assets -> tokenizerSource.assetPath
+            is TokenizerSource.File -> tokenizerSource.absolutePath
+        }
+
+        val roles = RoleTokenIds(
+            systemStart = listOf(
+                tokenizer.getTokenId("<|im_start|>"),
+                tokenizer.getTokenId("system"),
+                tokenizer.getTokenId("Ċ")
+            ),
+            userStart = listOf(
+                tokenizer.getTokenId("<|im_start|>"),
+                tokenizer.getTokenId("user"),
+                tokenizer.getTokenId("Ċ")
+            ),
+            assistantStart = listOf(
+                tokenizer.getTokenId("<|im_start|>"),
+                tokenizer.getTokenId("assistant"),
+                tokenizer.getTokenId("Ċ")
+            ),
+            endToken = tokenizer.getTokenId("<|im_end|>")
+        )
+
+        val sidecars = if (dtype == "float32") listOf("$modelFolder/model.onnx_data") else emptyList()
+
+        // Both sizes: 28 layers, 8 KV heads, head_dim 128, vocab 151936 (config.json)
+        return ModelConfig(
+            modelName = if (modelId == "qwen3-0.6B") "Qwen3-0.6B" else "Qwen3-1.7B",
+            modelFamily = "qwen",
+            modelPath = overrides?.modelPath
+                ?: "$modelFolder/model.onnx",
+            sidecarPaths = sidecars,
+            tokenizerPath = effectiveTokenizerPath,
+            eosTokenIds = setOf(151643, 151645),
+            numLayers = 28,
+            numKvHeads = 8,
+            headDim = 128,
+            batchSize = 1,
+            defaultSystemPrompt = "You are a helpful assistant.",
+            roleTokenIds = roles,
+            scalarPosId = false,
+            IsThinkingModeAvailable = true,
+            usePositionIds = true,
+            vocabSize = 151936
         )
     }
 }
