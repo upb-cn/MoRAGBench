@@ -16,6 +16,8 @@ class SupportedLLM(Enum):
     QWEN25_1_5B = "qwen2.5-1.5B"
     LLAMA32_1B = "llama-3.2-1B"
     SMOLLM2_1_7B = "smollm2-1.7B"
+    QWEN3_0_6B = "qwen3-0.6B"
+    QWEN3_1_7B = "qwen3-1.7B"
     
 class SupportedLLMDType(Enum):
     FLOAT32 = "float32"
@@ -90,6 +92,10 @@ class LLM(BaseModel):
     max_prompt_tokens: Optional[PositiveInt] = None
     ignore_eos: bool = True
     generate_until: List[str] | None = None
+    # Qwen3 only: let the model "think" (<think>...</think>) before answering.
+    # Off by default so answers stay short and comparable with the other models.
+    # The reasoning tokens count towards max_tokens and are not part of the answer.
+    enable_thinking: bool = False
 
     @model_validator(mode='after')
     def set_max_prompt_tokens_default(self) -> 'LLM':
@@ -99,5 +105,13 @@ class LLM(BaseModel):
             raise ValueError(
                 f"max_prompt_tokens ({self.max_prompt_tokens}) + max_tokens ({self.max_tokens}) "
                 f"exceeds kv_window ({self.kv_window})"
+            )
+        return self
+
+    @model_validator(mode='after')
+    def check_enable_thinking(self) -> 'LLM':
+        if self.enable_thinking and self.model_name not in (SupportedLLM.QWEN3_0_6B, SupportedLLM.QWEN3_1_7B):
+            raise ValueError(
+                f"enable_thinking is only supported for Qwen3 models, not {self.model_name.value}"
             )
         return self
